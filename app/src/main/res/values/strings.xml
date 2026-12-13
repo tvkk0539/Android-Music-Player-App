@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PureBit</string>
+
+    <!-- Navigation -->
+    <string name="nav_library">Library</string>
+    <string name="nav_sources">Sources</string>
+    <string name="nav_downloads">Downloads</string>
+    <string name="nav_settings">Audio</string>
+
+    <!-- Onboarding & System Health -->
+    <string name="onboarding_eyebrow">AUDIOPHILE READINESS</string>
+    <string name="onboarding_title">PureBit Studio Setup</string>
+    <string name="onboarding_subtitle">Configure persistent folder access, notifications, and unrestricted background execution so lossless playback and downloads never drop a sample.</string>
+    <string name="onboarding_continue">Enter PureBit</string>
+    <string name="onboarding_skip">Skip for Now</string>
+
+    <!-- Notifications -->
+    <string name="channel_downloads_name">Offline Audio Downloads</string>
+    <string name="channel_downloads_desc">Progress and status for lossless offline downloads</string>
+
+    <!-- Common Actions & Accessibility -->
+    <string name="cd_play">Play</string>
+    <string name="cd_pause">Pause</string>
+    <string name="cd_next">Next track</string>
+    <string name="cd_previous">Previous track</string>
+    <string name="cd_shuffle">Toggle shuffle</string>
+    <string name="cd_repeat">Cycle repeat mode</string>
+    <string name="cd_favorite">Toggle favorite</string>
+    <string name="cd_download">Download for offline playback</string>
+    <string name="cd_signal_path">Inspect audio signal path</string>
+    <string name="cd_queue">Open playback queue</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_album_art">Album artwork</string>
+</resources>

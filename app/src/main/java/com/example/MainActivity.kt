@@ -1,0 +1,392 @@
+package com.example
+
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.DownloadForOffline
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.DownloadForOffline
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.local.DownloadStatus
+import com.example.ui.PureBitViewModel
+import com.example.ui.screens.DownloadsScreen
+import com.example.ui.screens.FullNowPlayingOverlay
+import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.MiniPlayerBar
+import com.example.ui.screens.OnboardingScreen
+import com.example.ui.screens.QueueBottomSheet
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SignalPathBottomSheet
+import com.example.ui.screens.SourcesScreen
+import com.example.ui.theme.LocalPureBitColors
+import com.example.ui.theme.PureBitTheme
+
+enum class PureBitDestination(
+    val route: String,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    LIBRARY("library", R.string.nav_library, Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
+    SOURCES("sources", R.string.nav_sources, Icons.Filled.CloudQueue, Icons.Outlined.CloudQueue),
+    DOWNLOADS("downloads", R.string.nav_downloads, Icons.Filled.DownloadForOffline, Icons.Outlined.DownloadForOffline),
+    SETTINGS("settings", R.string.nav_settings, Icons.Filled.GraphicEq, Icons.Outlined.GraphicEq)
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
+        setContent {
+            PureBitTheme {
+                PureBitAppShell()
+            }
+        }
+    }
+}
+
+@Composable
+fun PureBitAppShell(
+    viewModel: PureBitViewModel = viewModel()
+) {
+    val context = LocalContext.current
+    val ext = LocalPureBitColors.current
+
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val sources by viewModel.sources.collectAsStateWithLifecycle()
+    val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
+    val albums by viewModel.albums.collectAsStateWithLifecycle()
+    val artists by viewModel.artists.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val downloads by viewModel.downloads.collectAsStateWithLifecycle()
+    val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+    val signalPath by viewModel.signalPathState.collectAsStateWithLifecycle()
+    val scanProgress by viewModel.scanProgress.collectAsStateWithLifecycle()
+    val systemHealth by viewModel.systemHealth.collectAsStateWithLifecycle()
+    val webDavBrowser by viewModel.webDavBrowser.collectAsStateWithLifecycle()
+    val offlineStorageBytes by viewModel.offlineStorageBytes.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    var activeTab by rememberSaveable { mutableStateOf(PureBitDestination.LIBRARY) }
+    var showSystemHealthModal by rememberSaveable { mutableStateOf(false) }
+    var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+    var showSignalPathSheet by remember { mutableStateOf(false) }
+    var showQueueSheet by remember { mutableStateOf(false) }
+
+    val activeDownloadCount = remember(downloads) {
+        downloads.count {
+            it.download.status == DownloadStatus.DOWNLOADING || it.download.status == DownloadStatus.QUEUED
+        }
+    }
+
+    // Refresh permissions, battery optimization status, and attached USB DAC whenever returning to app
+    LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshSystemHealth()
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.snackbarEvents.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    // Persistent Storage Access Framework Folder Picker (zero broad storage permissions)
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            viewModel.addAndScanLocalFolder(treeUri)
+        }
+    }
+
+    BackHandler(enabled = showSystemHealthModal) {
+        showSystemHealthModal = false
+    }
+
+    if (!settings.onboardingCompleted || showSystemHealthModal) {
+        OnboardingScreen(
+            health = systemHealth,
+            signalPath = signalPath,
+            isModalRevisit = showSystemHealthModal,
+            onRefreshHealth = { viewModel.refreshSystemHealth() },
+            onPickLocalFolder = { folderPickerLauncher.launch(null) },
+            onComplete = {
+                viewModel.completeOnboarding()
+                showSystemHealthModal = false
+            }
+        )
+        return
+    }
+
+    val hasMiniPlayer = playback.currentTrack != null
+    val contentBottomPadding = if (hasMiniPlayer) 92.dp else 20.dp
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavigationRail = maxWidth >= 600.dp
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.navigationBarsPadding()
+                )
+            },
+            bottomBar = {
+                if (!useNavigationRail) {
+                    Column(modifier = Modifier.navigationBarsPadding()) {
+                        if (hasMiniPlayer) {
+                            MiniPlayerBar(
+                                playback = playback,
+                                onExpand = { showNowPlaying = true },
+                                onTogglePlayPause = { viewModel.togglePlayPause() },
+                                onSkipNext = { viewModel.skipNext() }
+                            )
+                        }
+                        HorizontalDivider(color = ext.hairlineBorder)
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            windowInsets = WindowInsets(0, 0, 0, 0)
+                        ) {
+                            PureBitDestination.entries.forEach { dest ->
+                                val selected = activeTab == dest
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { activeTab = dest },
+                                    modifier = Modifier.testTag("nav_${dest.route}"),
+                                    icon = {
+                                        if (dest == PureBitDestination.DOWNLOADS && activeDownloadCount > 0) {
+                                            BadgedBox(
+                                                badge = {
+                                                    Badge { Text(activeDownloadCount.toString()) }
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                    contentDescription = stringResource(dest.labelRes)
+                                                )
+                                            }
+                                        } else {
+                                            Icon(
+                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                contentDescription = stringResource(dest.labelRes)
+                                            )
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            text = stringResource(dest.labelRes),
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .statusBarsPadding()
+            ) {
+                if (useNavigationRail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.navigationBarsPadding()
+                    ) {
+                        PureBitDestination.entries.forEach { dest ->
+                            val selected = activeTab == dest
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { activeTab = dest },
+                                modifier = Modifier.testTag("rail_${dest.route}"),
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = stringResource(dest.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(dest.labelRes)) }
+                            )
+                        }
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        when (activeTab) {
+                            PureBitDestination.LIBRARY -> LibraryScreen(
+                                viewModel = viewModel,
+                                allTracks = allTracks,
+                                albums = albums,
+                                artists = artists,
+                                playlists = playlists,
+                                currentTrackId = playback.currentTrack?.track?.id,
+                                signalPath = signalPath,
+                                scanProgress = scanProgress,
+                                onOpenSources = { activeTab = PureBitDestination.SOURCES },
+                                onOpenSignalPath = { showSignalPathSheet = true },
+                                bottomContentPadding = contentBottomPadding
+                            )
+
+                            PureBitDestination.SOURCES -> SourcesScreen(
+                                viewModel = viewModel,
+                                sources = sources,
+                                scanProgress = scanProgress,
+                                webDavBrowser = webDavBrowser,
+                                onPickLocalFolder = { folderPickerLauncher.launch(null) },
+                                bottomContentPadding = contentBottomPadding
+                            )
+
+                            PureBitDestination.DOWNLOADS -> DownloadsScreen(
+                                viewModel = viewModel,
+                                downloads = downloads,
+                                offlineStorageBytes = offlineStorageBytes,
+                                bottomContentPadding = contentBottomPadding
+                            )
+
+                            PureBitDestination.SETTINGS -> SettingsScreen(
+                                viewModel = viewModel,
+                                settings = settings,
+                                signalPath = signalPath,
+                                health = systemHealth,
+                                totalTracks = allTracks.size,
+                                onOpenSystemHealth = { showSystemHealthModal = true },
+                                onOpenSignalPath = { showSignalPathSheet = true },
+                                bottomContentPadding = contentBottomPadding
+                            )
+                        }
+                    }
+
+                    if (useNavigationRail && hasMiniPlayer) {
+                        MiniPlayerBar(
+                            playback = playback,
+                            onExpand = { showNowPlaying = true },
+                            onTogglePlayPause = { viewModel.togglePlayPause() },
+                            onSkipNext = { viewModel.skipNext() },
+                            modifier = Modifier.navigationBarsPadding()
+                        )
+                    }
+                }
+            }
+        }
+
+        // Expandable Editorial Full Now Playing Overlay
+        AnimatedVisibility(
+            visible = showNowPlaying && playback.currentTrack != null,
+            enter = slideInVertically(initialOffsetY = { it }),
+            exit = slideOutVertically(targetOffsetY = { it })
+        ) {
+            FullNowPlayingOverlay(
+                playback = playback,
+                signalPath = signalPath,
+                onCollapse = { showNowPlaying = false },
+                onTogglePlayPause = { viewModel.togglePlayPause() },
+                onSkipNext = { viewModel.skipNext() },
+                onSkipPrevious = { viewModel.skipPrevious() },
+                onSeekTo = { viewModel.seekTo(it) },
+                onToggleShuffle = { viewModel.toggleShuffle() },
+                onCycleRepeat = { viewModel.cycleRepeatMode() },
+                onToggleFavorite = {
+                    playback.currentTrack?.track?.let { viewModel.toggleFavorite(it) }
+                },
+                onDownloadClick = {
+                    playback.currentTrack?.track?.let { viewModel.enqueueDownload(it) }
+                },
+                onOpenSignalPath = { showSignalPathSheet = true },
+                onOpenQueue = { showQueueSheet = true },
+                onDismissError = { viewModel.clearPlaybackError() }
+            )
+        }
+
+        if (showSignalPathSheet) {
+            SignalPathBottomSheet(
+                signalPath = signalPath,
+                onDismiss = { showSignalPathSheet = false }
+            )
+        }
+
+        if (showQueueSheet) {
+            QueueBottomSheet(
+                playback = playback,
+                onSelectIndex = { viewModel.jumpToQueueIndex(it) },
+                onDismiss = { showQueueSheet = false }
+            )
+        }
+    }
+}

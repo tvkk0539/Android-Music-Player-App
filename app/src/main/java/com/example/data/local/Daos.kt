@@ -1,0 +1,197 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface MediaSourceDao {
+    @Query("SELECT * FROM media_sources ORDER BY type ASC, name ASC")
+    fun observeAllSources(): Flow<List<MediaSourceEntity>>
+
+    @Query("SELECT * FROM media_sources WHERE id = :id LIMIT 1")
+    suspend fun getSourceById(id: String): MediaSourceEntity?
+
+    @Query("SELECT * FROM media_sources")
+    suspend fun getAllSourcesOnce(): List<MediaSourceEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSource(source: MediaSourceEntity)
+
+    @Query("UPDATE media_sources SET last_scanned_at = :timestamp, track_count = :trackCount WHERE id = :sourceId")
+    suspend fun updateScanStats(sourceId: String, timestamp: Long, trackCount: Int)
+
+    @Query("DELETE FROM media_sources WHERE id = :sourceId")
+    suspend fun deleteSource(sourceId: String)
+}
+
+@Dao
+interface TrackDao {
+    @Transaction
+    @Query("SELECT * FROM tracks ORDER BY album ASC, disc_number ASC, track_number ASC, title ASC")
+    fun observeAllTracksWithDownloads(): Flow<List<TrackWithDownload>>
+
+    @Transaction
+    @Query("SELECT * FROM tracks WHERE id = :trackId LIMIT 1")
+    suspend fun getTrackWithDownloadById(trackId: String): TrackWithDownload?
+
+    @Transaction
+    @Query("SELECT * FROM tracks WHERE id IN (:trackIds)")
+    suspend fun getTracksWithDownloadsByIds(trackIds: List<String>): List<TrackWithDownload>
+
+    @Query("SELECT * FROM tracks WHERE source_id = :sourceId")
+    suspend fun getTracksBySource(sourceId: String): List<TrackEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTracks(tracks: List<TrackEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTrack(track: TrackEntity)
+
+    @Query("UPDATE tracks SET is_favorite = :isFavorite WHERE id = :trackId")
+    suspend fun setFavorite(trackId: String, isFavorite: Boolean)
+
+    @Query("UPDATE tracks SET codec = :codec, sample_rate_hz = :sampleRateHz, bit_depth = :bitDepth, bitrate_kbps = :bitrateKbps, channels = :channels, duration_ms = CASE WHEN :durationMs > 0 THEN :durationMs ELSE duration_ms END, is_lossless = :isLossless, is_hi_res = :isHiRes WHERE id = :trackId")
+    suspend fun updateTechnicalSpecs(
+        trackId: String,
+        codec: String,
+        sampleRateHz: Int,
+        bitDepth: Int,
+        bitrateKbps: Int,
+        channels: Int,
+        durationMs: Long,
+        isLossless: Boolean,
+        isHiRes: Boolean
+    )
+
+    @Query("DELETE FROM tracks WHERE source_id = :sourceId AND id NOT IN (:keepIds)")
+    suspend fun pruneMissingSourceTracks(sourceId: String, keepIds: List<String>)
+
+    @Query("DELETE FROM tracks WHERE source_id = :sourceId")
+    suspend fun deleteTracksForSource(sourceId: String)
+
+    @Query("DELETE FROM tracks WHERE id = :trackId")
+    suspend fun deleteTrack(trackId: String)
+
+    @Query("SELECT COUNT(*) FROM tracks WHERE source_id = :sourceId")
+    suspend fun countTracksForSource(sourceId: String): Int
+
+    @Query("SELECT COUNT(*) FROM tracks")
+    fun observeTotalTrackCount(): Flow<Int>
+}
+
+@Dao
+interface DownloadDao {
+    @Transaction
+    @Query("SELECT * FROM downloads ORDER BY CASE status WHEN 'DOWNLOADING' THEN 0 WHEN 'QUEUED' THEN 1 WHEN 'PAUSED' THEN 2 WHEN 'FAILED' THEN 3 ELSE 4 END, downloaded_at DESC")
+    fun observeAllDownloadsWithTracks(): Flow<List<DownloadWithTrack>>
+
+    @Query("SELECT * FROM downloads WHERE track_id = :trackId LIMIT 1")
+    suspend fun getDownload(trackId: String): DownloadEntity?
+
+    @Query("SELECT * FROM downloads WHERE status IN ('QUEUED', 'DOWNLOADING')")
+    suspend fun getPendingDownloads(): List<DownloadEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDownload(download: DownloadEntity)
+
+    @Query("UPDATE downloads SET status = :status, bytes_downloaded = :bytesDownloaded, total_bytes = :totalBytes, error_message = :errorMessage WHERE track_id = :trackId")
+    suspend fun updateProgress(
+        trackId: String,
+        status: String,
+        bytesDownloaded: Long,
+        totalBytes: Long,
+        errorMessage: String? = null
+    )
+
+    @Query("UPDATE downloads SET status = :status, local_file_path = :localFilePath, bytes_downloaded = :bytesDownloaded, total_bytes = :totalBytes, downloaded_at = :downloadedAt, error_message = NULL WHERE track_id = :trackId")
+    suspend fun markCompleted(
+        trackId: String,
+        status: String = DownloadStatus.COMPLETED,
+        localFilePath: String,
+        bytesDownloaded: Long,
+        totalBytes: Long,
+        downloadedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("DELETE FROM downloads WHERE track_id = :trackId")
+    suspend fun deleteDownload(trackId: String)
+
+    @Query("DELETE FROM downloads WHERE status = 'COMPLETED'")
+    suspend fun deleteCompletedRecords()
+}
+
+@Dao
+interface PlaylistDao {
+    @Query(
+        """
+        SELECT p.*, COUNT(pt.track_id) AS track_count
+        FROM playlists p
+        LEFT JOIN playlist_tracks pt ON p.id = pt.playlist_id
+        GROUP BY p.id
+        ORDER BY p.updated_at DESC
+        """
+    )
+    fun observePlaylistsWithCounts(): Flow<List<PlaylistWithCount>>
+
+    @Transaction
+    @Query(
+        """
+        SELECT t.* FROM tracks t
+        INNER JOIN playlist_tracks pt ON t.id = pt.track_id
+        WHERE pt.playlist_id = :playlistId
+        ORDER BY pt.position ASC
+        """
+    )
+    fun observeTracksForPlaylist(playlistId: String): Flow<List<TrackWithDownload>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlaylist(playlist: PlaylistEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun addTrackToPlaylist(crossRef: PlaylistTrackCrossRef)
+
+    @Query("SELECT COALESCE(MAX(position), -1) FROM playlist_tracks WHERE playlist_id = :playlistId")
+    suspend fun getMaxPosition(playlistId: String): Int
+
+    @Query("DELETE FROM playlist_tracks WHERE playlist_id = :playlistId AND track_id = :trackId")
+    suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String)
+
+    @Query("DELETE FROM playlists WHERE id = :playlistId")
+    suspend fun deletePlaylist(playlistId: String)
+
+    @Query("UPDATE playlists SET updated_at = :timestamp WHERE id = :playlistId")
+    suspend fun touchPlaylist(playlistId: String, timestamp: Long = System.currentTimeMillis())
+}
+
+@Dao
+interface PlaybackSessionDao {
+    @Query("SELECT * FROM playback_session WHERE id = 1 LIMIT 1")
+    suspend fun getSession(): PlaybackSessionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveSession(session: PlaybackSessionEntity)
+
+    @Query("SELECT * FROM playback_queue_items ORDER BY queue_position ASC")
+    suspend fun getQueueItems(): List<PlaybackQueueItemEntity>
+
+    @Query("DELETE FROM playback_queue_items")
+    suspend fun clearQueueItems()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertQueueItems(items: List<PlaybackQueueItemEntity>)
+
+    @Transaction
+    suspend fun saveQueueAndSession(session: PlaybackSessionEntity, trackIds: List<String>) {
+        saveSession(session)
+        clearQueueItems()
+        insertQueueItems(
+            trackIds.mapIndexed { idx, trackId ->
+                PlaybackQueueItemEntity(queuePosition = idx, trackId = trackId)
+            }
+        )
+    }
+}

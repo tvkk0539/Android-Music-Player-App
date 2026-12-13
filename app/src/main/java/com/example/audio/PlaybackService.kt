@@ -1,0 +1,208 @@
+package com.example.audio
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.media.AudioFormat
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.example.MainActivity
+import com.example.PureBitApplication
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+
+@OptIn(UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+
+    private var mediaSession: MediaSession? = null
+    private var exoPlayer: ExoPlayer? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onCreate() {
+        super.onCreate()
+        val app = application as PureBitApplication
+        val settings = runBlocking { app.repository.settingsFlow.first() }
+
+        val okHttpFactory = OkHttpDataSource.Factory(app.okHttpClient)
+            .setUserAgent("PureBit-Audiophile/1.0")
+        val dataSourceFactory = DefaultDataSource.Factory(this, okHttpFactory)
+
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(settings.floatPcmEnabled)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .build()
+            }
+        }
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            .setEnableDecoderFallback(true)
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                settings.bufferProfile.minBufferMs,
+                settings.bufferProfile.maxBufferMs,
+                2_000,
+                4_000
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
+        val player = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioInputFormatChanged(
+                eventTime: AnalyticsListener.EventTime,
+                format: Format,
+                decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?
+            ) {
+                val trackId = player.currentMediaItem?.mediaId
+                val sampleRate = format.sampleRate.takeIf { it > 0 } ?: 0
+                val channels = format.channelCount.takeIf { it > 0 } ?: 2
+                val pcmEncoding = mapExoEncodingToAndroid(format.pcmEncoding)
+                val bitDepth = bitDepthForExoEncoding(format.pcmEncoding)
+                val codecName = normalizeMimeToCodec(format.sampleMimeType)
+                val bitrateKbps = if (format.bitrate > 0) format.bitrate / 1000 else 0
+
+                serviceScope.launch {
+                    val latestSettings = app.repository.settingsFlow.first()
+                    val sourceLabel = buildString {
+                        append(codecName)
+                        if (bitDepth > 0) append(" · ${bitDepth}-bit")
+                        if (sampleRate > 0) append(" · ${formatKhz(sampleRate)}")
+                    }
+                    app.usbDacAudioController.updateSourceAndDecoderTelemetry(
+                        sourceLabel = sourceLabel,
+                        sampleRateHz = sampleRate,
+                        bitDepth = bitDepth,
+                        channels = channels,
+                        pcmEncoding = pcmEncoding,
+                        bitPerfectPreference = latestSettings.bitPerfectUsbEnabled
+                    )
+
+                    // Enrich cloud or previously unprobed tracks in Room with exact decoded audio specs
+                    if (!trackId.isNullOrBlank() && sampleRate > 0) {
+                        val existing = app.repository.getTrackWithDownload(trackId)?.track
+                        if (existing != null && (existing.sampleRateHz == 0 || existing.bitDepth == 0)) {
+                            val isLossless = existing.isLossless || codecName in setOf("FLAC", "WAV", "ALAC", "PCM", "AIFF")
+                            val effectiveBitDepth = if (existing.bitDepth > 0) existing.bitDepth else bitDepth
+                            val isHiRes = isLossless && (effectiveBitDepth >= 24 || sampleRate > 48_000)
+                            app.repository.updateTrackTechnicalSpecs(
+                                trackId = trackId,
+                                codec = if (existing.codec == "AUDIO") codecName else existing.codec,
+                                sampleRateHz = sampleRate,
+                                bitDepth = effectiveBitDepth,
+                                bitrateKbps = if (existing.bitrateKbps > 0) existing.bitrateKbps else bitrateKbps,
+                                channels = channels,
+                                durationMs = player.duration.takeIf { it > 0L } ?: existing.durationMs,
+                                isLossless = isLossless,
+                                isHiRes = isHiRes
+                            )
+                        }
+                    }
+                }
+            }
+        })
+
+        val openAppIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        exoPlayer = player
+        mediaSession = MediaSession.Builder(this, player)
+            .setSessionActivity(openAppIntent)
+            .build()
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
+        return mediaSession
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val player = mediaSession?.player
+        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
+            stopSelf()
+        }
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        mediaSession?.run {
+            player.release()
+            release()
+        }
+        mediaSession = null
+        exoPlayer = null
+        super.onDestroy()
+    }
+
+    private fun mapExoEncodingToAndroid(exoEncoding: Int): Int = when (exoEncoding) {
+        C.ENCODING_PCM_FLOAT -> AudioFormat.ENCODING_PCM_FLOAT
+        C.ENCODING_PCM_32BIT -> AudioFormat.ENCODING_PCM_32BIT
+        C.ENCODING_PCM_24BIT -> AudioFormat.ENCODING_PCM_24BIT_PACKED
+        C.ENCODING_PCM_16BIT -> AudioFormat.ENCODING_PCM_16BIT
+        else -> AudioFormat.ENCODING_PCM_16BIT
+    }
+
+    private fun bitDepthForExoEncoding(exoEncoding: Int): Int = when (exoEncoding) {
+        C.ENCODING_PCM_FLOAT, C.ENCODING_PCM_32BIT -> 32
+        C.ENCODING_PCM_24BIT -> 24
+        C.ENCODING_PCM_16BIT -> 16
+        else -> 0
+    }
+
+    private fun normalizeMimeToCodec(mime: String?): String = when {
+        mime == null -> "AUDIO"
+        mime.contains("flac", ignoreCase = true) -> "FLAC"
+        mime.contains("alac", ignoreCase = true) -> "ALAC"
+        mime.contains("raw", ignoreCase = true) || mime.contains("wav", ignoreCase = true) -> "WAV"
+        mime.contains("opus", ignoreCase = true) -> "OPUS"
+        mime.contains("vorbis", ignoreCase = true) -> "VORBIS"
+        mime.contains("mpeg", ignoreCase = true) -> "MP3"
+        mime.contains("mp4a", ignoreCase = true) || mime.contains("aac", ignoreCase = true) -> "AAC"
+        else -> mime.substringAfter('/').uppercase()
+    }
+
+    private fun formatKhz(sampleRateHz: Int): String =
+        if (sampleRateHz % 1000 == 0) "${sampleRateHz / 1000} kHz"
+        else String.format("%.1f kHz", sampleRateHz / 1000.0)
+}

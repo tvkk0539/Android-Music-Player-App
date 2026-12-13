@@ -1,0 +1,6 @@
+{
+  "name": "PureBit",
+  "description": "Audiophile hybrid local lossless and personal cloud (WebDAV & HTTPS) Android music player with offline downloads and Android 14+ USB DAC bit-perfect routing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

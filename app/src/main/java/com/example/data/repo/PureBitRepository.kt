@@ -1,0 +1,273 @@
+package com.example.data.repo
+
+import com.example.data.local.AlbumSummary
+import com.example.data.local.ArtistSummary
+import com.example.data.local.DownloadEntity
+import com.example.data.local.DownloadStatus
+import com.example.data.local.DownloadWithTrack
+import com.example.data.local.MediaSourceEntity
+import com.example.data.local.PlaybackSessionEntity
+import com.example.data.local.PlaylistEntity
+import com.example.data.local.PlaylistTrackCrossRef
+import com.example.data.local.PlaylistWithCount
+import com.example.data.local.PureBitDatabase
+import com.example.data.local.TrackEntity
+import com.example.data.local.TrackWithDownload
+import com.example.data.prefs.AudioEngineSettings
+import com.example.data.prefs.BufferProfile
+import com.example.data.prefs.PureBitPreferences
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.io.File
+import java.util.UUID
+
+class PureBitRepository(
+    private val database: PureBitDatabase,
+    val preferences: PureBitPreferences
+) {
+    private val sourceDao = database.mediaSourceDao()
+    private val trackDao = database.trackDao()
+    private val downloadDao = database.downloadDao()
+    private val playlistDao = database.playlistDao()
+    private val sessionDao = database.playbackSessionDao()
+
+    val settingsFlow: Flow<AudioEngineSettings> = preferences.settingsFlow
+    val sourcesFlow: Flow<List<MediaSourceEntity>> = sourceDao.observeAllSources()
+    val allTracksFlow: Flow<List<TrackWithDownload>> = trackDao.observeAllTracksWithDownloads()
+    val downloadsFlow: Flow<List<DownloadWithTrack>> = downloadDao.observeAllDownloadsWithTracks()
+    val playlistsFlow: Flow<List<PlaylistWithCount>> = playlistDao.observePlaylistsWithCounts()
+    val totalTrackCountFlow: Flow<Int> = trackDao.observeTotalTrackCount()
+
+    val albumsFlow: Flow<List<AlbumSummary>> = allTracksFlow.map { tracks ->
+        tracks
+            .groupBy { it.track.album.ifBlank { "Single / Unknown Album" } }
+            .map { (albumName, items) ->
+                val first = items.first().track
+                AlbumSummary(
+                    album = albumName,
+                    artist = first.albumArtist.ifBlank { first.artist },
+                    artworkPath = items.firstNotNullOfOrNull { it.track.artworkPath },
+                    trackCount = items.size,
+                    maxBitDepth = items.maxOfOrNull { it.track.bitDepth } ?: 0,
+                    maxSampleRateHz = items.maxOfOrNull { it.track.sampleRateHz } ?: 0,
+                    isHiRes = items.any { it.track.isHiRes },
+                    isLossless = items.any { it.track.isLossless },
+                    codec = first.codec
+                )
+            }
+            .sortedBy { it.album.lowercase() }
+    }
+
+    val artistsFlow: Flow<List<ArtistSummary>> = allTracksFlow.map { tracks ->
+        tracks
+            .groupBy { it.track.artist.ifBlank { "Unknown Artist" } }
+            .map { (artistName, items) ->
+                ArtistSummary(
+                    artist = artistName,
+                    trackCount = items.size,
+                    albumCount = items.map { it.track.album }.distinct().size,
+                    artworkPath = items.firstNotNullOfOrNull { it.track.artworkPath }
+                )
+            }
+            .sortedBy { it.artist.lowercase() }
+    }
+
+    fun observePlaylistTracks(playlistId: String): Flow<List<TrackWithDownload>> =
+        playlistDao.observeTracksForPlaylist(playlistId)
+
+    suspend fun getTrackWithDownload(trackId: String): TrackWithDownload? =
+        trackDao.getTrackWithDownloadById(trackId)
+
+    suspend fun getSourceById(sourceId: String): MediaSourceEntity? =
+        sourceDao.getSourceById(sourceId)
+
+    suspend fun getAllSourcesOnce(): List<MediaSourceEntity> =
+        sourceDao.getAllSourcesOnce()
+
+    suspend fun upsertSource(source: MediaSourceEntity) =
+        sourceDao.upsertSource(source)
+
+    suspend fun updateSourceScanStats(sourceId: String, timestamp: Long, trackCount: Int) =
+        sourceDao.updateScanStats(sourceId, timestamp, trackCount)
+
+    suspend fun deleteSource(source: MediaSourceEntity) {
+        // Delete any downloaded files belonging to tracks in this source first
+        val tracks = trackDao.getTracksBySource(source.id)
+        tracks.forEach { track ->
+            val download = downloadDao.getDownload(track.id)
+            download?.localFilePath?.let { path -> runCatching { File(path).delete() } }
+        }
+        preferences.removeAuthHeaderForBaseUrl(source.rootUri)
+        sourceDao.deleteSource(source.id)
+    }
+
+    suspend fun upsertTracks(tracks: List<TrackEntity>) = trackDao.upsertTracks(tracks)
+
+    suspend fun upsertTrack(track: TrackEntity) = trackDao.upsertTrack(track)
+
+    suspend fun pruneMissingSourceTracks(sourceId: String, keepIds: List<String>) {
+        if (keepIds.isEmpty()) {
+            trackDao.deleteTracksForSource(sourceId)
+        } else {
+            trackDao.pruneMissingSourceTracks(sourceId, keepIds)
+        }
+    }
+
+    suspend fun countTracksForSource(sourceId: String): Int =
+        trackDao.countTracksForSource(sourceId)
+
+    suspend fun toggleFavorite(trackId: String, currentlyFavorite: Boolean) {
+        trackDao.setFavorite(trackId, !currentlyFavorite)
+    }
+
+    suspend fun updateTrackTechnicalSpecs(
+        trackId: String,
+        codec: String,
+        sampleRateHz: Int,
+        bitDepth: Int,
+        bitrateKbps: Int,
+        channels: Int,
+        durationMs: Long,
+        isLossless: Boolean,
+        isHiRes: Boolean
+    ) {
+        trackDao.updateTechnicalSpecs(
+            trackId = trackId,
+            codec = codec,
+            sampleRateHz = sampleRateHz,
+            bitDepth = bitDepth,
+            bitrateKbps = bitrateKbps,
+            channels = channels,
+            durationMs = durationMs,
+            isLossless = isLossless,
+            isHiRes = isHiRes
+        )
+    }
+
+    suspend fun deleteTrack(trackId: String) {
+        val download = downloadDao.getDownload(trackId)
+        download?.localFilePath?.let { path -> runCatching { File(path).delete() } }
+        trackDao.deleteTrack(trackId)
+    }
+
+    // Playlists
+    suspend fun createPlaylist(name: String, description: String = ""): PlaylistEntity {
+        val entity = PlaylistEntity(
+            id = UUID.randomUUID().toString(),
+            name = name.trim(),
+            description = description.trim()
+        )
+        playlistDao.upsertPlaylist(entity)
+        return entity
+    }
+
+    suspend fun addTrackToPlaylist(playlistId: String, trackId: String) {
+        val nextPos = playlistDao.getMaxPosition(playlistId) + 1
+        playlistDao.addTrackToPlaylist(
+            PlaylistTrackCrossRef(
+                playlistId = playlistId,
+                trackId = trackId,
+                position = nextPos
+            )
+        )
+        playlistDao.touchPlaylist(playlistId)
+    }
+
+    suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
+        playlistDao.removeTrackFromPlaylist(playlistId, trackId)
+        playlistDao.touchPlaylist(playlistId)
+    }
+
+    suspend fun deletePlaylist(playlistId: String) {
+        playlistDao.deletePlaylist(playlistId)
+    }
+
+    // Downloads
+    suspend fun getDownload(trackId: String): DownloadEntity? = downloadDao.getDownload(trackId)
+
+    suspend fun getPendingDownloads(): List<DownloadEntity> = downloadDao.getPendingDownloads()
+
+    suspend fun upsertDownload(download: DownloadEntity) = downloadDao.upsertDownload(download)
+
+    suspend fun updateDownloadProgress(
+        trackId: String,
+        status: String,
+        bytesDownloaded: Long,
+        totalBytes: Long,
+        errorMessage: String? = null
+    ) = downloadDao.updateProgress(trackId, status, bytesDownloaded, totalBytes, errorMessage)
+
+    suspend fun markDownloadCompleted(
+        trackId: String,
+        localFilePath: String,
+        bytesDownloaded: Long,
+        totalBytes: Long
+    ) = downloadDao.markCompleted(
+        trackId = trackId,
+        status = DownloadStatus.COMPLETED,
+        localFilePath = localFilePath,
+        bytesDownloaded = bytesDownloaded,
+        totalBytes = totalBytes
+    )
+
+    suspend fun deleteDownloadRecordAndFile(trackId: String) {
+        val download = downloadDao.getDownload(trackId)
+        download?.localFilePath?.let { path ->
+            runCatching {
+                File(path).delete()
+                File("$path.part").delete()
+            }
+        }
+        downloadDao.deleteDownload(trackId)
+    }
+
+    suspend fun clearAllCompletedDownloads(offlineDir: File) {
+        offlineDir.listFiles()?.forEach { file ->
+            if (!file.name.endsWith(".part") && file.name != ".nomedia") {
+                runCatching { file.delete() }
+            }
+        }
+        downloadDao.deleteCompletedRecords()
+    }
+
+    // Playback Session Persistence
+    suspend fun savePlaybackSession(
+        currentTrackId: String?,
+        currentIndex: Int,
+        positionMs: Long,
+        shuffleEnabled: Boolean,
+        repeatMode: Int,
+        queueTrackIds: List<String>
+    ) {
+        sessionDao.saveQueueAndSession(
+            session = PlaybackSessionEntity(
+                id = 1,
+                currentTrackId = currentTrackId,
+                currentIndex = currentIndex,
+                positionMs = positionMs,
+                shuffleEnabled = shuffleEnabled,
+                repeatMode = repeatMode,
+                updatedAt = System.currentTimeMillis()
+            ),
+            trackIds = queueTrackIds
+        )
+    }
+
+    suspend fun loadSavedPlaybackSession(): Pair<PlaybackSessionEntity?, List<TrackWithDownload>> {
+        val session = sessionDao.getSession()
+        val queueItems = sessionDao.getQueueItems()
+        if (queueItems.isEmpty()) return session to emptyList()
+        val trackMap = trackDao.getTracksWithDownloadsByIds(queueItems.map { it.trackId })
+            .associateBy { it.track.id }
+        val ordered = queueItems.mapNotNull { trackMap[it.trackId] }
+        return session to ordered
+    }
+
+    // Preferences pass-through
+    suspend fun setOnboardingCompleted(completed: Boolean) = preferences.setOnboardingCompleted(completed)
+    suspend fun setBitPerfectUsbEnabled(enabled: Boolean) = preferences.setBitPerfectUsbEnabled(enabled)
+    suspend fun setGaplessEnabled(enabled: Boolean) = preferences.setGaplessEnabled(enabled)
+    suspend fun setFloatPcmEnabled(enabled: Boolean) = preferences.setFloatPcmEnabled(enabled)
+    suspend fun setWifiOnlyDownloads(enabled: Boolean) = preferences.setWifiOnlyDownloads(enabled)
+    suspend fun setBufferProfile(profile: BufferProfile) = preferences.setBufferProfile(profile)
+}

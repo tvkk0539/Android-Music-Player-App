@@ -1,0 +1,374 @@
+package com.example.audio
+
+import android.content.ComponentName
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.example.data.local.DownloadStatus
+import com.example.data.local.TrackWithDownload
+import com.example.data.repo.PureBitRepository
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.File
+
+data class PlaybackUiState(
+    val currentTrack: TrackWithDownload? = null,
+    val queue: List<TrackWithDownload> = emptyList(),
+    val currentIndex: Int = -1,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val bufferedPositionMs: Long = 0L,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val playingFromOfflineCache: Boolean = false,
+    val errorMessage: String? = null
+)
+
+class PlaybackController(
+    private val context: Context,
+    private val repository: PureBitRepository,
+    val usbDacAudioController: UsbDacAudioController
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var mediaController: MediaController? = null
+    private var progressJob: Job? = null
+
+    private val _state = MutableStateFlow(PlaybackUiState())
+    val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
+
+    private var queueSnapshot: List<TrackWithDownload> = emptyList()
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _state.update { it.copy(isPlaying = isPlaying) }
+            if (isPlaying) startProgressTicker() else persistCurrentSession()
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val controller = mediaController ?: return
+            _state.update {
+                it.copy(
+                    isBuffering = playbackState == Player.STATE_BUFFERING,
+                    durationMs = controller.duration.takeIf { d -> d > 0L } ?: it.currentTrack?.track?.durationMs ?: 0L,
+                    positionMs = controller.currentPosition.coerceAtLeast(0L),
+                    bufferedPositionMs = controller.bufferedPosition.coerceAtLeast(0L)
+                )
+            }
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            syncCurrentTrackFromPlayer()
+            persistCurrentSession()
+        }
+
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            _state.update { it.copy(shuffleEnabled = shuffleModeEnabled) }
+            persistCurrentSession()
+        }
+
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            _state.update { it.copy(repeatMode = repeatMode) }
+            persistCurrentSession()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            Log.e("PlaybackController", "Playback error: ${error.errorCodeName}", error)
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    errorMessage = error.localizedMessage ?: "Unable to decode or reach audio stream (${error.errorCodeName})."
+                )
+            }
+        }
+    }
+
+    fun connect() {
+        if (controllerFuture != null) return
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val future = MediaController.Builder(context, token).buildAsync()
+        controllerFuture = future
+        future.addListener(
+            {
+                runCatching {
+                    val controller = future.get()
+                    mediaController = controller
+                    controller.addListener(playerListener)
+                    syncCurrentTrackFromPlayer()
+                    if (controller.mediaItemCount == 0) {
+                        restoreLastSavedSession()
+                    } else if (controller.isPlaying) {
+                        startProgressTicker()
+                    }
+                }.onFailure {
+                    Log.e("PlaybackController", "Failed to bind MediaController", it)
+                }
+            },
+            ContextCompat.getMainExecutor(context)
+        )
+    }
+
+    fun playQueue(tracks: List<TrackWithDownload>, startIndex: Int = 0) {
+        if (tracks.isEmpty()) return
+        val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
+        queueSnapshot = tracks
+        val controller = mediaController
+        if (controller == null) {
+            connect()
+            scope.launch {
+                delay(350)
+                mediaController?.let { applyQueueAndPlay(it, tracks, safeIndex, autoPlay = true, startPositionMs = 0L) }
+            }
+            return
+        }
+        applyQueueAndPlay(controller, tracks, safeIndex, autoPlay = true, startPositionMs = 0L)
+    }
+
+    fun togglePlayPause() {
+        val controller = mediaController ?: return
+        _state.update { it.copy(errorMessage = null) }
+        if (controller.isPlaying) {
+            controller.pause()
+        } else {
+            if (controller.playbackState == Player.STATE_IDLE && controller.mediaItemCount > 0) {
+                controller.prepare()
+            }
+            controller.play()
+        }
+    }
+
+    fun skipToNext() {
+        val controller = mediaController ?: return
+        if (controller.hasNextMediaItem()) {
+            controller.seekToNextMediaItem()
+        }
+    }
+
+    fun skipToPrevious() {
+        val controller = mediaController ?: return
+        if (controller.currentPosition > 3_500L) {
+            controller.seekTo(0L)
+        } else if (controller.hasPreviousMediaItem()) {
+            controller.seekToPreviousMediaItem()
+        } else {
+            controller.seekTo(0L)
+        }
+    }
+
+    fun seekTo(positionMs: Long) {
+        val controller = mediaController ?: return
+        val clamped = positionMs.coerceAtLeast(0L)
+        controller.seekTo(clamped)
+        _state.update { it.copy(positionMs = clamped) }
+    }
+
+    fun jumpToQueueIndex(index: Int) {
+        val controller = mediaController ?: return
+        if (index in 0 until controller.mediaItemCount) {
+            controller.seekToDefaultPosition(index)
+            controller.play()
+        }
+    }
+
+    fun toggleShuffle() {
+        val controller = mediaController ?: return
+        controller.shuffleModeEnabled = !controller.shuffleModeEnabled
+    }
+
+    fun cycleRepeatMode() {
+        val controller = mediaController ?: return
+        controller.repeatMode = when (controller.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+    }
+
+    fun clearError() {
+        _state.update { it.copy(errorMessage = null) }
+    }
+
+    fun refreshCurrentTrackMetadata(updatedTracks: List<TrackWithDownload>) {
+        if (queueSnapshot.isEmpty()) return
+        val map = updatedTracks.associateBy { it.track.id }
+        val refreshedQueue = queueSnapshot.map { map[it.track.id] ?: it }
+        queueSnapshot = refreshedQueue
+        val idx = _state.value.currentIndex
+        val current = refreshedQueue.getOrNull(idx)
+        _state.update {
+            it.copy(
+                queue = refreshedQueue,
+                currentTrack = current ?: it.currentTrack
+            )
+        }
+    }
+
+    private fun applyQueueAndPlay(
+        controller: MediaController,
+        tracks: List<TrackWithDownload>,
+        startIndex: Int,
+        autoPlay: Boolean,
+        startPositionMs: Long
+    ) {
+        val resolvedPairs = tracks.map { item -> buildMediaItem(item) }
+        val mediaItems = resolvedPairs.map { it.first }
+        controller.setMediaItems(mediaItems, startIndex, startPositionMs)
+        controller.prepare()
+        if (autoPlay) controller.play()
+
+        val activePair = resolvedPairs.getOrNull(startIndex)
+        val activeTrack = tracks.getOrNull(startIndex)
+        _state.update {
+            it.copy(
+                queue = tracks,
+                currentIndex = startIndex,
+                currentTrack = activeTrack,
+                playingFromOfflineCache = activePair?.second == true,
+                positionMs = startPositionMs,
+                durationMs = activeTrack?.track?.durationMs ?: 0L,
+                errorMessage = null
+            )
+        }
+        persistCurrentSession()
+        startProgressTicker()
+    }
+
+    /**
+     * Resolves playback URI in strict audiophile reliability order:
+     * 1. Completed in-app offline download file (zero network, instant seeking)
+     * 2. Persisted local SAF content:// URI
+     * 3. Authenticated remote WebDAV / HTTPS stream URL
+     */
+    private fun buildMediaItem(item: TrackWithDownload): Pair<MediaItem, Boolean> {
+        val downloadPath = item.download?.takeIf { it.status == DownloadStatus.COMPLETED }?.localFilePath
+        val offlineFile = downloadPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+        val (resolvedUri, fromOfflineCache) = if (offlineFile != null) {
+            Uri.fromFile(offlineFile) to true
+        } else {
+            Uri.parse(item.track.streamUri) to false
+        }
+
+        val artworkUri = item.track.artworkPath?.let { path ->
+            val file = File(path)
+            if (file.exists()) Uri.fromFile(file) else null
+        }
+
+        val metadata = MediaMetadata.Builder()
+            .setTitle(item.track.title)
+            .setArtist(item.track.artist)
+            .setAlbumTitle(item.track.album)
+            .setArtworkUri(artworkUri)
+            .build()
+
+        val mediaItem = MediaItem.Builder()
+            .setMediaId(item.track.id)
+            .setUri(resolvedUri)
+            .setMediaMetadata(metadata)
+            .build()
+
+        return mediaItem to fromOfflineCache
+    }
+
+    private fun syncCurrentTrackFromPlayer() {
+        val controller = mediaController ?: return
+        val index = controller.currentMediaItemIndex
+        val currentId = controller.currentMediaItem?.mediaId
+        val track = queueSnapshot.getOrNull(index)
+            ?: queueSnapshot.firstOrNull { it.track.id == currentId }
+        val isOfflineCached = track?.download?.let {
+            it.status == DownloadStatus.COMPLETED && !it.localFilePath.isNullOrBlank() && File(it.localFilePath).exists()
+        } == true
+
+        _state.update {
+            it.copy(
+                currentTrack = track ?: it.currentTrack,
+                currentIndex = index,
+                queue = queueSnapshot,
+                isPlaying = controller.isPlaying,
+                shuffleEnabled = controller.shuffleModeEnabled,
+                repeatMode = controller.repeatMode,
+                durationMs = controller.duration.takeIf { d -> d > 0L } ?: track?.track?.durationMs ?: it.durationMs,
+                positionMs = controller.currentPosition.coerceAtLeast(0L),
+                playingFromOfflineCache = isOfflineCached
+            )
+        }
+    }
+
+    private fun startProgressTicker() {
+        progressJob?.cancel()
+        progressJob = scope.launch {
+            while (isActive) {
+                val controller = mediaController
+                if (controller != null) {
+                    _state.update {
+                        it.copy(
+                            positionMs = controller.currentPosition.coerceAtLeast(0L),
+                            durationMs = controller.duration.takeIf { d -> d > 0L } ?: it.durationMs,
+                            bufferedPositionMs = controller.bufferedPosition.coerceAtLeast(0L),
+                            isPlaying = controller.isPlaying
+                        )
+                    }
+                }
+                delay(500L)
+            }
+        }
+    }
+
+    private fun restoreLastSavedSession() {
+        scope.launch(Dispatchers.IO) {
+            val (session, queue) = repository.loadSavedPlaybackSession()
+            if (session != null && queue.isNotEmpty()) {
+                val safeIndex = session.currentIndex.coerceIn(0, queue.lastIndex)
+                scope.launch(Dispatchers.Main.immediate) {
+                    val controller = mediaController ?: return@launch
+                    queueSnapshot = queue
+                    controller.shuffleModeEnabled = session.shuffleEnabled
+                    controller.repeatMode = session.repeatMode
+                    applyQueueAndPlay(
+                        controller = controller,
+                        tracks = queue,
+                        startIndex = safeIndex,
+                        autoPlay = false,
+                        startPositionMs = session.positionMs
+                    )
+                }
+            }
+        }
+    }
+
+    private fun persistCurrentSession() {
+        val snapshot = _state.value
+        val trackIds = queueSnapshot.map { it.track.id }
+        if (trackIds.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            repository.savePlaybackSession(
+                currentTrackId = snapshot.currentTrack?.track?.id,
+                currentIndex = snapshot.currentIndex.coerceAtLeast(0),
+                positionMs = snapshot.positionMs,
+                shuffleEnabled = snapshot.shuffleEnabled,
+                repeatMode = snapshot.repeatMode,
+                queueTrackIds = trackIds
+            )
+        }
+    }
+}
