@@ -13,6 +13,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
@@ -76,6 +81,7 @@ import com.example.ui.screens.CrashReportViewerDialog
 import com.example.ui.screens.DiagnosticsSheet
 import com.example.ui.screens.DownloadsScreen
 import com.example.ui.screens.FullNowPlayingOverlay
+import com.example.ui.screens.FullScreenLyricsOverlay
 import com.example.ui.screens.GoogleDriveSnapshotsSheet
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MiniPlayerBar
@@ -157,6 +163,7 @@ fun PureBitAppShell(
     var activeTab by rememberSaveable { mutableStateOf(PureBitDestination.LIBRARY) }
     var showSystemHealthModal by rememberSaveable { mutableStateOf(false) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+    var showFullScreenLyrics by rememberSaveable { mutableStateOf(false) }
     var showSignalPathSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showDiagnosticsSheet by remember { mutableStateOf(false) }
@@ -535,9 +542,42 @@ fun PureBitAppShell(
                 onClearAttachedLyrics = {
                     activeTrackEntity?.let { viewModel.clearAttachedLyricsForTrack(it) }
                 },
+                onExpandFullScreenLyrics = {
+                    showFullScreenLyrics = true
+                },
                 onOpenSignalPath = { showSignalPathSheet = true },
                 onOpenQueue = { showQueueSheet = true },
                 onDismissError = { viewModel.clearPlaybackError() }
+            )
+        }
+
+        // Stage 2: Immersive Full-Screen Cinema Lyrics Overlay
+        LaunchedEffect(showNowPlaying, playback.currentTrack == null) {
+            if (!showNowPlaying || playback.currentTrack == null) {
+                showFullScreenLyrics = false
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showNowPlaying && showFullScreenLyrics && playback.currentTrack != null,
+            enter = fadeIn(tween(240)) + scaleIn(initialScale = 0.96f, animationSpec = tween(260)),
+            exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.97f, animationSpec = tween(180))
+        ) {
+            val activeTrackEntity = playback.currentTrack?.track
+            FullScreenLyricsOverlay(
+                playback = playback,
+                lyricsState = lyricsState,
+                onCollapse = { showFullScreenLyrics = false },
+                onTogglePlayPause = { viewModel.togglePlayPause() },
+                onSkipNext = { viewModel.skipNext() },
+                onSkipPrevious = { viewModel.skipPrevious() },
+                onSeekTo = { viewModel.seekTo(it) },
+                onAttachLyrics = {
+                    if (activeTrackEntity != null) {
+                        trackForLyricsAttachment = activeTrackEntity
+                        attachLyricsLauncher.launch(arrayOf("*/*"))
+                    }
+                }
             )
         }
 
