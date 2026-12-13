@@ -388,7 +388,7 @@ fun FullNowPlayingOverlay(
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
             ) {
-                val useCompactVaultBadge = showLeftCloudSlot && maxWidth < 360.dp
+                val useCompactVaultBadge = showLeftCloudSlot && maxWidth < 310.dp
 
                 // Left Slot: Cloud Download action / Offline Ready badge
                 if (showLeftCloudSlot) {
@@ -456,7 +456,7 @@ fun FullNowPlayingOverlay(
                     }
                 }
 
-                // Center Slot: Always-Centered Offline Lyrics Toggle Pill
+                // Center Slot: Compact Icon-Only Offline Lyrics Pill
                 Surface(
                     onClick = {
                         showInlineLyrics = !showInlineLyrics
@@ -467,20 +467,21 @@ fun FullNowPlayingOverlay(
                     border = BorderStroke(
                         width = 1.dp,
                         color = when {
-                            showInlineLyrics -> ext.hiResGold.copy(alpha = 0.78f)
-                            lyricsState.hasLyrics -> ext.hiResGold.copy(alpha = 0.38f)
+                            showInlineLyrics -> ext.hiResGold.copy(alpha = 0.8f)
+                            lyricsState.hasLyrics -> ext.hiResGold.copy(alpha = 0.42f)
                             else -> ext.hairlineBorder
                         }
                     ),
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .heightIn(min = 36.dp)
+                        .widthIn(min = 48.dp)
+                        .heightIn(min = 38.dp)
                         .testTag("now_playing_lyrics_btn")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                     ) {
                         Icon(
                             imageVector = if (showInlineLyrics) Icons.Filled.Lyrics else Icons.Outlined.Lyrics,
@@ -490,17 +491,7 @@ fun FullNowPlayingOverlay(
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = "Lyrics",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (showInlineLyrics) {
-                                ext.hiResGold
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            maxLines = 1
+                            modifier = Modifier.size(18.dp)
                         )
                         if (lyricsState.isLoading) {
                             CircularProgressIndicator(

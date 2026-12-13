@@ -77,10 +77,10 @@ All lyric formats normalize into one unified immutable model:
               │     ALBUM ARTWORK     │
               └───────────────────────┘
 
-[ ⬇ Download ]      [ ♪ Lyrics • ]      [ 🔖 ] [ ♥ ] [ ⋮ ]
-   (Left)          (Center Button)          (Right)
+[ ⬇ Save ]              [ 💬 • ]             [ 🔖 VAULT ] [ ♥ ] [ ⋮ ]
+   (Left)          (Compact Lyrics Pill)               (Right)
 ```
-- **Center `Lyrics` Pill:** Always centered in the dedicated utility row below album artwork. Shows a subtle **Hi-Res Gold dot** when offline lyrics are available for the active track.
+- **Center Compact Lyrics Pill:** Always centered in the dedicated utility row below album artwork as a sleek icon-only capsule with a subtle **Hi-Res Gold dot** when offline lyrics are available for the active track.
 - **`⋮` Menu Addition:** `Attach .ttml / .lrc Lyrics` (and `Clear Attached Lyrics` when a manual attachment is active).
 
 ### 4.3 Stage 1 — Inline Live Lyrics Card (1 Tap on `Lyrics`)
