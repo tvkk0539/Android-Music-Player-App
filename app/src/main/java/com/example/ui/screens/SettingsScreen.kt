@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Refresh
@@ -53,8 +54,10 @@ fun SettingsScreen(
     signalPath: SignalPathState,
     health: SystemHealthState,
     totalTracks: Int,
+    crashReportCount: Int,
     onOpenSystemHealth: () -> Unit,
     onOpenSignalPath: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
     bottomContentPadding: Dp
 ) {
     val ext = LocalPureBitColors.current
@@ -285,6 +288,55 @@ fun SettingsScreen(
                         )
                         Text(
                             text = "Notifications: ${if (health.notificationsGranted) "OK" else "Needed"} · Battery: ${if (health.batteryUnrestricted) "Unrestricted" else "Optimized"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // Crash Reports & Developer Diagnostics Entry Point
+        item {
+            Surface(
+                onClick = onOpenDiagnostics,
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (crashReportCount > 0) ext.hiResGold.copy(alpha = 0.55f) else ext.hairlineBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("open_diagnostics_btn")
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.BugReport,
+                        contentDescription = null,
+                        tint = if (crashReportCount > 0) ext.hiResGold else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(26.dp)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Crash Reports & Diagnostics",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = if (crashReportCount > 0) {
+                                "$crashReportCount saved report${if (crashReportCount == 1) "" else "s"} · Tap to inspect or email developer"
+                            } else {
+                                "Flight recorder armed · Email bug snapshots anytime"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

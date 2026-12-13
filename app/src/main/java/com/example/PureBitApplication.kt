@@ -6,6 +6,7 @@ import com.example.audio.UsbDacAudioController
 import com.example.data.local.PureBitDatabase
 import com.example.data.prefs.PureBitPreferences
 import com.example.data.repo.PureBitRepository
+import com.example.diagnostics.CrashReportManager
 import com.example.download.DownloadManagerController
 import com.example.source.DirectUrlImporter
 import com.example.source.LocalFolderScanner
@@ -43,6 +44,8 @@ class PureBitApplication : Application() {
         private set
 
     override fun onCreate() {
+        // Install global crash catcher first so even early startup crashes are captured
+        CrashReportManager.install(this)
         super.onCreate()
 
         database = PureBitDatabase.getInstance(this)
@@ -77,5 +80,24 @@ class PureBitApplication : Application() {
         webDavClient = WebDavClient(okHttpClient, repository)
         directUrlImporter = DirectUrlImporter(okHttpClient, webDavClient, repository)
         downloadManagerController = DownloadManagerController(this, repository)
+
+        // Attach lock-free live audio engine snapshot to crash & diagnostic reports
+        CrashReportManager.registerLiveContextProvider {
+            val sp = usbDacAudioController.signalPath.value
+            val pb = playbackController.state.value
+            val activeTrack = pb.currentTrack?.track
+            linkedMapOf(
+                "Output Device" to "${sp.outputDeviceName} (${sp.outputDeviceType})",
+                "USB DAC Connected" to sp.isUsbDacConnected.toString(),
+                "Bit-Perfect Status" to sp.bitPerfectStatus.label,
+                "Signal Path" to sp.sourceFormatLabel,
+                "Playback Active" to "${pb.isPlaying} (buffering=${pb.isBuffering}, queueSize=${pb.queue.size}, index=${pb.currentIndex})",
+                "Active Track Format" to if (activeTrack != null) {
+                    "${activeTrack.codec} · ${activeTrack.bitDepth}-bit · ${activeTrack.sampleRateHz}Hz · ${activeTrack.sourceType} (offlineCache=${pb.playingFromOfflineCache})"
+                } else {
+                    "None"
+                }
+            )
+        }
     }
 }

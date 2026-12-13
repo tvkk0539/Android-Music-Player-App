@@ -16,6 +16,18 @@
     <!-- Android 13+ Media & Download Notifications -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Android 11+ package visibility for launching email apps for crash reports -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="mailto" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="text/plain" />
+        </intent>
+    </queries>
+
     <application
         android:name=".PureBitApplication"
         android:allowBackup="true"
@@ -55,6 +67,17 @@
             android:name=".download.OfflineDownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- Scoped FileProvider for attaching diagnostic .txt logs to developer emails -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
 </manifest>

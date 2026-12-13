@@ -23,6 +23,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
 import com.example.PureBitApplication
+import com.example.diagnostics.CrashReportManager
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +40,7 @@ class PlaybackService : MediaSessionService() {
     private var exoPlayer: ExoPlayer? = null
     private val serviceExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         Log.e("PlaybackService", "Background playback service coroutine error", throwable)
+        CrashReportManager.recordNonFatal("PlaybackService", "Background audio coroutine error", throwable)
     }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + serviceExceptionHandler)
 
@@ -104,6 +106,10 @@ class PlaybackService : MediaSessionService() {
                 val bitDepth = bitDepthForExoEncoding(format.pcmEncoding)
                 val codecName = normalizeMimeToCodec(format.sampleMimeType)
                 val bitrateKbps = if (format.bitrate > 0) format.bitrate / 1000 else 0
+                CrashReportManager.recordBreadcrumb(
+                    "AUDIO",
+                    "Format $codecName ${bitDepth}bit/${sampleRate}Hz ${channels}ch"
+                )
 
                 serviceScope.launch {
                     runCatching {
@@ -144,6 +150,7 @@ class PlaybackService : MediaSessionService() {
                         }
                     }.onFailure { error ->
                         Log.w("PlaybackService", "Failed to update audio telemetry or track specs", error)
+                        CrashReportManager.recordNonFatal("PlaybackService", "Audio telemetry/Room update failed", error)
                     }
                 }
             }

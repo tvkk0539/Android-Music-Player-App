@@ -23,8 +23,12 @@ import com.example.data.local.TrackEntity
 import com.example.data.local.TrackWithDownload
 import com.example.data.prefs.AudioEngineSettings
 import com.example.data.prefs.BufferProfile
+import com.example.diagnostics.CrashReport
+import com.example.diagnostics.CrashReportManager
+import com.example.diagnostics.CrashReportSummary
 import com.example.source.ScanProgress
 import com.example.source.WebDavItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +41,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class SystemHealthState(
     val notificationsGranted: Boolean = true,
@@ -103,6 +108,12 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
     private val _offlineStorageBytes = MutableStateFlow(0L)
     val offlineStorageBytes: StateFlow<Long> = _offlineStorageBytes.asStateFlow()
 
+    private val _pendingCrashReport = MutableStateFlow<CrashReport?>(null)
+    val pendingCrashReport: StateFlow<CrashReport?> = _pendingCrashReport.asStateFlow()
+
+    private val _crashReports = MutableStateFlow<List<CrashReportSummary>>(emptyList())
+    val crashReports: StateFlow<List<CrashReportSummary>> = _crashReports.asStateFlow()
+
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
 
@@ -110,6 +121,7 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
         playbackController.connect()
         refreshSystemHealth()
         refreshOfflineStorageFootprint()
+        refreshCrashReports(checkPendingPrompt = true)
 
         viewModelScope.launch {
             sources.collectLatest { list ->
@@ -456,5 +468,69 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
             repository.setBufferProfile(profile)
             _snackbarEvents.tryEmit("Buffer profile updated: ${profile.label}")
         }
+    }
+
+    // Crash Reports & Diagnostics
+    fun refreshCrashReports(checkPendingPrompt: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ctx = getApplication<Application>()
+            val list = CrashReportManager.listReports(ctx)
+            _crashReports.value = list
+            if (checkPendingPrompt) {
+                _pendingCrashReport.value = CrashReportManager.getPendingFatalCrash(ctx)
+            }
+        }
+    }
+
+    fun dismissPendingCrashPrompt() {
+        _pendingCrashReport.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            CrashReportManager.acknowledgePendingCrash(getApplication())
+        }
+    }
+
+    fun loadCrashReport(fileName: String, onLoaded: (CrashReport?) -> Unit) {
+        viewModelScope.launch {
+            val report = withContext(Dispatchers.IO) {
+                CrashReportManager.loadReport(getApplication(), fileName)
+            }
+            onLoaded(report)
+        }
+    }
+
+    fun createManualDiagnosticSnapshot(note: String = "", onCreated: (CrashReport?) -> Unit) {
+        viewModelScope.launch {
+            val report = withContext(Dispatchers.IO) {
+                CrashReportManager.createManualSnapshot(note)
+            }
+            refreshCrashReports(checkPendingPrompt = false)
+            onCreated(report)
+        }
+    }
+
+    fun deleteCrashReport(fileName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ctx = getApplication<Application>()
+            CrashReportManager.deleteReport(ctx, fileName)
+            _crashReports.value = CrashReportManager.listReports(ctx)
+            if (_pendingCrashReport.value?.summary?.fileName == fileName) {
+                _pendingCrashReport.value = null
+            }
+            _snackbarEvents.tryEmit("Deleted diagnostic report")
+        }
+    }
+
+    fun clearAllCrashReports() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ctx = getApplication<Application>()
+            CrashReportManager.clearAllReports(ctx)
+            _crashReports.value = emptyList()
+            _pendingCrashReport.value = null
+            _snackbarEvents.tryEmit("Cleared all saved diagnostic reports")
+        }
+    }
+
+    fun showMessage(message: String) {
+        _snackbarEvents.tryEmit(message)
     }
 }

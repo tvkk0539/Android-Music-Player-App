@@ -32,4 +32,17 @@
     <string name="cd_queue">Open playback queue</string>
     <string name="cd_back">Navigate back</string>
     <string name="cd_album_art">Album artwork</string>
+
+    <!-- Crash Reporter & Diagnostics -->
+    <string name="diagnostics_eyebrow">CRASH REPORTER &amp; DIAGNOSTICS</string>
+    <string name="diagnostics_title">Crash Reports &amp; Diagnostics</string>
+    <string name="diagnostics_recovery_eyebrow">UNEXPECTED STOP DETECTED</string>
+    <string name="diagnostics_recovery_title">PureBit Recovered From a Crash</string>
+    <string name="diagnostics_recovery_subtitle">The full stack trace, audio signal context, and flight-recorder log were saved locally. Send it to the developer so it can be fixed quickly.</string>
+    <string name="diagnostics_email_developer">Email Report to Developer</string>
+    <string name="diagnostics_copy_log">Copy Full Log</string>
+    <string name="diagnostics_share_file">Share .txt File</string>
+    <string name="diagnostics_send_snapshot">Send Bug Report Snapshot</string>
+    <string name="diagnostics_clear_all">Clear All Reports</string>
+    <string name="diagnostics_dismiss">Dismiss</string>
 </resources>

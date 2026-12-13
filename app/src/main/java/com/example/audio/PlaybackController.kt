@@ -14,6 +14,7 @@ import androidx.media3.session.SessionToken
 import com.example.data.local.DownloadStatus
 import com.example.data.local.TrackWithDownload
 import com.example.data.repo.PureBitRepository
+import com.example.diagnostics.CrashReportManager
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +80,13 @@ class PlaybackController(
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             syncCurrentTrackFromPlayer()
             persistCurrentSession()
+            val t = _state.value.currentTrack?.track
+            if (t != null) {
+                CrashReportManager.recordBreadcrumb(
+                    "PLAYBACK",
+                    "Transition reason=$reason codec=${t.codec} ${t.bitDepth}bit/${t.sampleRateHz}Hz src=${t.sourceType}"
+                )
+            }
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -93,6 +101,11 @@ class PlaybackController(
 
         override fun onPlayerError(error: PlaybackException) {
             Log.e("PlaybackController", "Playback error: ${error.errorCodeName}", error)
+            CrashReportManager.recordNonFatal(
+                tag = "ExoPlayer",
+                message = "Playback failed (${error.errorCodeName}): ${error.localizedMessage ?: "Unknown decoder/stream error"}",
+                throwable = error
+            )
             _state.update {
                 it.copy(
                     isPlaying = false,

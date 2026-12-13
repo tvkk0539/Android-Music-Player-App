@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Strictly scoped to app-private crash/diagnostic reports only -->
+    <files-path
+        name="crash_reports"
+        path="crash_reports/" />
+</paths>

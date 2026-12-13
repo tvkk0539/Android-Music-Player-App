@@ -62,7 +62,12 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.DownloadStatus
+import com.example.diagnostics.CrashReport
+import com.example.diagnostics.CrashReportSharer
 import com.example.ui.PureBitViewModel
+import com.example.ui.screens.CrashRecoveryDialog
+import com.example.ui.screens.CrashReportViewerDialog
+import com.example.ui.screens.DiagnosticsSheet
 import com.example.ui.screens.DownloadsScreen
 import com.example.ui.screens.FullNowPlayingOverlay
 import com.example.ui.screens.LibraryScreen
@@ -122,6 +127,8 @@ fun PureBitAppShell(
     val systemHealth by viewModel.systemHealth.collectAsStateWithLifecycle()
     val webDavBrowser by viewModel.webDavBrowser.collectAsStateWithLifecycle()
     val offlineStorageBytes by viewModel.offlineStorageBytes.collectAsStateWithLifecycle()
+    val pendingCrashReport by viewModel.pendingCrashReport.collectAsStateWithLifecycle()
+    val crashReports by viewModel.crashReports.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var activeTab by rememberSaveable { mutableStateOf(PureBitDestination.LIBRARY) }
@@ -129,6 +136,8 @@ fun PureBitAppShell(
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var showSignalPathSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
+    var showDiagnosticsSheet by remember { mutableStateOf(false) }
+    var inspectedCrashReport by remember { mutableStateOf<CrashReport?>(null) }
 
     val activeDownloadCount = remember(downloads) {
         downloads.count {
@@ -136,9 +145,10 @@ fun PureBitAppShell(
         }
     }
 
-    // Refresh permissions, battery optimization status, and attached USB DAC whenever returning to app
+    // Refresh permissions, battery optimization status, attached USB DAC, and crash reports on resume
     LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         viewModel.refreshSystemHealth()
+        viewModel.refreshCrashReports()
     }
 
     LaunchedEffect(Unit) {
@@ -326,8 +336,13 @@ fun PureBitAppShell(
                                 signalPath = signalPath,
                                 health = systemHealth,
                                 totalTracks = allTracks.size,
+                                crashReportCount = crashReports.size,
                                 onOpenSystemHealth = { showSystemHealthModal = true },
                                 onOpenSignalPath = { showSignalPathSheet = true },
+                                onOpenDiagnostics = {
+                                    viewModel.refreshCrashReports()
+                                    showDiagnosticsSheet = true
+                                },
                                 bottomContentPadding = contentBottomPadding
                             )
                         }
@@ -386,6 +401,93 @@ fun PureBitAppShell(
                 playback = playback,
                 onSelectIndex = { viewModel.jumpToQueueIndex(it) },
                 onDismiss = { showQueueSheet = false }
+            )
+        }
+
+        if (showDiagnosticsSheet) {
+            DiagnosticsSheet(
+                reports = crashReports,
+                onInspectReport = { fileName ->
+                    viewModel.loadCrashReport(fileName) { loaded ->
+                        if (loaded != null) {
+                            inspectedCrashReport = loaded
+                        } else {
+                            viewModel.showMessage("Unable to open diagnostic report")
+                        }
+                    }
+                },
+                onDeleteReport = { fileName ->
+                    viewModel.deleteCrashReport(fileName)
+                },
+                onCreateAndEmailSnapshot = {
+                    viewModel.createManualDiagnosticSnapshot { snapshot ->
+                        if (snapshot != null) {
+                            val opened = CrashReportSharer.sendToDeveloperEmail(context, snapshot)
+                            if (!opened) {
+                                viewModel.showMessage("No email app found — report saved in Diagnostics")
+                            }
+                        } else {
+                            viewModel.showMessage("Could not capture diagnostic snapshot")
+                        }
+                    }
+                },
+                onClearAll = { viewModel.clearAllCrashReports() },
+                onDismiss = { showDiagnosticsSheet = false }
+            )
+        }
+
+        // Automatic Post-Crash Recovery Prompt (shown once after an unexpected stop)
+        val pendingCrash = pendingCrashReport
+        if (pendingCrash != null && inspectedCrashReport == null) {
+            CrashRecoveryDialog(
+                report = pendingCrash,
+                onEmailDeveloper = {
+                    val launched = CrashReportSharer.sendToDeveloperEmail(context, pendingCrash)
+                    viewModel.dismissPendingCrashPrompt()
+                    if (!launched) {
+                        viewModel.showMessage("No email app found — log copied & saved in Diagnostics")
+                        CrashReportSharer.copyReportToClipboard(context, pendingCrash)
+                    }
+                },
+                onCopyLog = {
+                    if (CrashReportSharer.copyReportToClipboard(context, pendingCrash)) {
+                        viewModel.showMessage("Full crash log copied to clipboard")
+                    }
+                    viewModel.dismissPendingCrashPrompt()
+                },
+                onInspectTrace = {
+                    inspectedCrashReport = pendingCrash
+                    viewModel.dismissPendingCrashPrompt()
+                },
+                onDismiss = { viewModel.dismissPendingCrashPrompt() }
+            )
+        }
+
+        val activeInspected = inspectedCrashReport
+        if (activeInspected != null) {
+            CrashReportViewerDialog(
+                report = activeInspected,
+                onEmailDeveloper = {
+                    val launched = CrashReportSharer.sendToDeveloperEmail(context, activeInspected)
+                    if (!launched) {
+                        viewModel.showMessage("No email app found — try Copy Full Log or Share")
+                    }
+                },
+                onCopyLog = {
+                    if (CrashReportSharer.copyReportToClipboard(context, activeInspected)) {
+                        viewModel.showMessage("Full diagnostic log copied to clipboard")
+                    }
+                },
+                onShareFile = {
+                    if (!CrashReportSharer.shareReportFile(context, activeInspected)) {
+                        viewModel.showMessage("Unable to open share sheet")
+                    }
+                },
+                onDelete = {
+                    viewModel.deleteCrashReport(activeInspected.summary.fileName)
+                    inspectedCrashReport = null
+                },
+                onDismiss = { inspectedCrashReport = null }
             )
         }
     }
