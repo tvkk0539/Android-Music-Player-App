@@ -1,4 +1,4 @@
-name: Build PureBit Debug APK
+name: Build PureBit Release APK
 
 on:
   push:
@@ -11,8 +11,8 @@ permissions:
   contents: write
 
 jobs:
-  build-debug-apk:
-    name: Build & Publish PureBit Debug APK
+  build-release-apk:
+    name: Build & Publish PureBit Release APK
     runs-on: ubuntu-latest
 
     steps:
@@ -27,58 +27,94 @@ jobs:
 
       - name: Accept Android SDK licenses
         run: |
-          SDK_MANAGER=""
-          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
-            SDK_MANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          elif [ -x "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
-            SDK_MANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          fi
-          if [ -n "$SDK_MANAGER" ]; then
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDK_MANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDK_MANAGER" ]; then
             yes | "$SDK_MANAGER" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Restore debug keystore
+      - name: Prepare release signing keystore
+        id: keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-          elif [ ! -f debug.keystore ]; then
+          KEYSTORE_FILE="$PWD/my-upload-key.jks"
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_FILE"
+            STORE_PW="$SECRET_STORE_PASSWORD"
+            KEY_PW="$SECRET_KEY_PASSWORD"
+          else
+            STORE_PW="PureBitRelease2026"
+            KEY_PW="PureBitRelease2026"
             keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
+              -keystore "$KEYSTORE_FILE" \
+              -storepass "$STORE_PW" \
+              -alias upload \
+              -keypass "$KEY_PW" \
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+              -dname "CN=PureBit,O=PureBit Audio,C=US"
           fi
+          echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=$STORE_PW" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$KEY_PW" >> "$GITHUB_ENV"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build PureBit Debug APK
+      - name: Build, align, and v1+v2+v3 sign PureBit Release APK
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk PureBit-debug.apk
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Upload PureBit-debug.apk Artifact
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS_DIR="$SDK_ROOT/build-tools/$(ls "$SDK_ROOT/build-tools" | sort -V | tail -n 1)"
+          echo "Using build-tools: $BUILD_TOOLS_DIR"
+
+          "$BUILD_TOOLS_DIR/zipalign" -f -P 16 4 \
+            app/build/outputs/apk/release/app-release.apk \
+            PureBit-aligned.apk || \
+          "$BUILD_TOOLS_DIR/zipalign" -f -p 4 \
+            app/build/outputs/apk/release/app-release.apk \
+            PureBit-aligned.apk
+
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-pass "pass:$STORE_PASSWORD" \
+            --ks-key-alias upload \
+            --key-pass "pass:$KEY_PASSWORD" \
+            --min-sdk-version 21 \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out PureBit-release.apk \
+            PureBit-aligned.apk
+
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose PureBit-release.apk
+          ls -lh PureBit-release.apk
+
+      - name: Upload PureBit-release.apk Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PureBit-debug-apk
-          path: PureBit-debug.apk
+          name: PureBit-release-apk
+          path: PureBit-release.apk
           retention-days: 30
 
-      - name: Publish direct APK download to GitHub Releases
+      - name: Publish direct Release APK to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="latest-debug"
+          TAG="latest-release"
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" PureBit-debug.apk --clobber
+            gh release upload "$TAG" PureBit-release.apk --clobber
           else
-            gh release create "$TAG" PureBit-debug.apk \
-              --title "PureBit Latest Debug APK" \
-              --notes "Automatically built debug APK from commit ${{ github.sha }}. Tap PureBit-debug.apk below on your Android phone to download and install directly." \
-              --prerelease
+            gh release create "$TAG" PureBit-release.apk \
+              --title "PureBit Release APK" \
+              --notes "Complete, non-debuggable Release APK (v1+v2+v3 signed, universal ABIs). Download PureBit-release.apk directly in Chrome on your Android phone and install from your Downloads folder." \
+              --latest
           fi
+          echo "### Direct Release APK Download" >> "$GITHUB_STEP_SUMMARY"
+          echo "Open **Releases → PureBit Release APK** and download \`PureBit-release.apk\` directly in Chrome (no ZIP extraction needed)." >> "$GITHUB_STEP_SUMMARY"
