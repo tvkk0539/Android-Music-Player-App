@@ -106,6 +106,27 @@ data class VaultTrackManageState(
     val openDirectlyToRemoveConfirm: Boolean = false
 )
 
+sealed interface PendingFavoriteRemoval {
+    val title: String
+    val artist: String
+    val album: String
+    val isVaultScope: Boolean
+
+    data class LibraryTrack(val track: TrackEntity) : PendingFavoriteRemoval {
+        override val title: String get() = track.title
+        override val artist: String get() = track.artist
+        override val album: String get() = track.album
+        override val isVaultScope: Boolean get() = false
+    }
+
+    data class VaultTrack(val vaultTrack: VaultTrackEntity) : PendingFavoriteRemoval {
+        override val title: String get() = vaultTrack.title
+        override val artist: String get() = vaultTrack.artist
+        override val album: String get() = vaultTrack.album
+        override val isVaultScope: Boolean get() = true
+    }
+}
+
 private sealed interface PendingDriveAction {
     data object ConnectAndList : PendingDriveAction
     data object BackupNow : PendingDriveAction
@@ -197,6 +218,9 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
 
     private val _vaultTrackManageState = MutableStateFlow<VaultTrackManageState?>(null)
     val vaultTrackManageState: StateFlow<VaultTrackManageState?> = _vaultTrackManageState.asStateFlow()
+
+    private val _pendingFavoriteRemoval = MutableStateFlow<PendingFavoriteRemoval?>(null)
+    val pendingFavoriteRemoval: StateFlow<PendingFavoriteRemoval?> = _pendingFavoriteRemoval.asStateFlow()
 
     private val _googleDriveUi = MutableStateFlow(GoogleDriveUiState())
     val googleDriveUi: StateFlow<GoogleDriveUiState> = _googleDriveUi.asStateFlow()
@@ -296,11 +320,37 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
     fun cycleRepeatMode() = playbackController.cycleRepeatMode()
     fun clearPlaybackError() = playbackController.clearError()
 
-    // Library actions
+    // Library actions (Asymmetric favorite guard: 1-tap add, confirmation prompt before removing)
     fun toggleFavorite(track: TrackEntity) {
-        viewModelScope.launch {
-            repository.toggleFavorite(track.id, track.isFavorite)
+        if (track.isFavorite) {
+            _pendingFavoriteRemoval.value = PendingFavoriteRemoval.LibraryTrack(track)
+        } else {
+            viewModelScope.launch {
+                repository.toggleFavorite(track.id, currentlyFavorite = false)
+                _snackbarEvents.tryEmit("Added '${track.title}' to Favorites")
+            }
         }
+    }
+
+    fun confirmRemoveFavorite() {
+        val pending = _pendingFavoriteRemoval.value ?: return
+        _pendingFavoriteRemoval.value = null
+        viewModelScope.launch {
+            when (pending) {
+                is PendingFavoriteRemoval.VaultTrack -> {
+                    vaultRepository.toggleVaultFavorite(pending.vaultTrack.vaultId, currentFavorite = true)
+                    _snackbarEvents.tryEmit("Removed '${pending.title}' from Vault Favorites")
+                }
+                is PendingFavoriteRemoval.LibraryTrack -> {
+                    repository.toggleFavorite(pending.track.id, currentlyFavorite = true)
+                    _snackbarEvents.tryEmit("Removed '${pending.title}' from Favorites")
+                }
+            }
+        }
+    }
+
+    fun dismissRemoveFavorite() {
+        _pendingFavoriteRemoval.value = null
     }
 
     fun deleteTrack(track: TrackEntity) {
@@ -691,24 +741,13 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
      *   EXCLUSIVELY inside `purebit_vault.db` (never pollutes All Library favorites).
      * - If the playing track is NOT in My Lifetime Vault → toggles `tracks.is_favorite`
      *   EXCLUSIVELY inside `purebit_library.db` (never touches `purebit_vault.db`).
+     * Both paths enforce 1-tap add + confirmation dialog before removal.
      */
     fun toggleNowPlayingFavorite(track: TrackEntity, matchedVaultTrack: VaultTrackEntity?) {
-        viewModelScope.launch {
-            if (matchedVaultTrack != null) {
-                val nowFav = !matchedVaultTrack.isFavorite
-                vaultRepository.toggleVaultFavorite(matchedVaultTrack.vaultId, matchedVaultTrack.isFavorite)
-                _snackbarEvents.tryEmit(
-                    if (nowFav) "Added '${track.title}' to Vault Favorites"
-                    else "Removed '${track.title}' from Vault Favorites"
-                )
-            } else {
-                val nowFav = !track.isFavorite
-                repository.toggleFavorite(track.id, track.isFavorite)
-                _snackbarEvents.tryEmit(
-                    if (nowFav) "Added '${track.title}' to Favorites"
-                    else "Removed '${track.title}' from Favorites"
-                )
-            }
+        if (matchedVaultTrack != null) {
+            toggleVaultTrackFavorite(matchedVaultTrack)
+        } else {
+            toggleFavorite(track)
         }
     }
 
@@ -974,8 +1013,13 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun toggleVaultTrackFavorite(vaultTrack: VaultTrackEntity) {
-        viewModelScope.launch {
-            vaultRepository.toggleVaultFavorite(vaultTrack.vaultId, vaultTrack.isFavorite)
+        if (vaultTrack.isFavorite) {
+            _pendingFavoriteRemoval.value = PendingFavoriteRemoval.VaultTrack(vaultTrack)
+        } else {
+            viewModelScope.launch {
+                vaultRepository.toggleVaultFavorite(vaultTrack.vaultId, currentFavorite = false)
+                _snackbarEvents.tryEmit("Added '${vaultTrack.title}' to Vault Favorites")
+            }
         }
     }
 

@@ -217,6 +217,7 @@ Each phase is built, compile-verified, and ready to test on your phone independe
   - **Add to Favorites / Remove from Favorites:** Toggles `tracks.is_favorite` **exclusively in `purebit_library.db`** (does not auto-add to My Vault).
   - **Add to Playlist:** Opens the All Library playlist picker (with inline "+ New Playlist") directly over Now Playing.
   - **Download Offline:** Shown only for Cloud tracks not yet downloaded.
+- **Universal Favorite-Removal Confirmation Guard:** Adding a favorite stays instant (1 tap), while removing **any** Favorite (Vault Favorites or All Library Favorites, across Now Playing, Library, and My Vault) always shows a lightweight confirmation dialog before unmarking it.
 
 - [x] **Phase 6 — Now Playing Dedicated Utility Row, Passive Badges & Strict Dual-DB Isolation** *(Completed)*
 

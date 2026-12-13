@@ -69,6 +69,7 @@ import com.example.data.prefs.LibraryWorkspaceMode
 import com.example.diagnostics.CrashReport
 import com.example.diagnostics.CrashReportSharer
 import com.example.ui.PureBitViewModel
+import com.example.ui.screens.ConfirmRemoveFavoriteDialog
 import com.example.ui.screens.ConfirmVaultRestoreDialog
 import com.example.ui.screens.CrashRecoveryDialog
 import com.example.ui.screens.CrashReportViewerDialog
@@ -146,6 +147,7 @@ fun PureBitAppShell(
     val vaultSummary by viewModel.vaultReconciliationSummary.collectAsStateWithLifecycle()
     val vaultBackupUi by viewModel.vaultBackupUi.collectAsStateWithLifecycle()
     val vaultTrackManageState by viewModel.vaultTrackManageState.collectAsStateWithLifecycle()
+    val pendingFavoriteRemoval by viewModel.pendingFavoriteRemoval.collectAsStateWithLifecycle()
     val googleDriveUi by viewModel.googleDriveUi.collectAsStateWithLifecycle()
     val pendingCrashReport by viewModel.pendingCrashReport.collectAsStateWithLifecycle()
     val crashReports by viewModel.crashReports.collectAsStateWithLifecycle()
@@ -651,6 +653,15 @@ fun PureBitAppShell(
                     viewModel.createLibraryPlaylistAndAddTrack(name, trackForLibPlaylist)
                 },
                 onDismiss = { nowPlayingTrackForLibraryPlaylist = null }
+            )
+        }
+
+        val favoriteToRemove = pendingFavoriteRemoval
+        if (favoriteToRemove != null) {
+            ConfirmRemoveFavoriteDialog(
+                pending = favoriteToRemove,
+                onConfirm = { viewModel.confirmRemoveFavorite() },
+                onDismiss = { viewModel.dismissRemoveFavorite() }
             )
         }
 
