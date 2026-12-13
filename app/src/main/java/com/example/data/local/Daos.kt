@@ -45,6 +45,9 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE source_id = :sourceId")
     suspend fun getTracksBySource(sourceId: String): List<TrackEntity>
 
+    @Query("SELECT * FROM tracks")
+    suspend fun getAllTracksOnce(): List<TrackEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTracks(tracks: List<TrackEntity>)
 
@@ -195,3 +198,49 @@ interface PlaybackSessionDao {
         )
     }
 }
+
+@Dao
+interface VaultLinkDao {
+    @Query("SELECT * FROM vault_track_links")
+    fun observeAllLinks(): Flow<List<VaultTrackLinkEntity>>
+
+    @Query("SELECT * FROM vault_track_links")
+    suspend fun getAllLinksOnce(): List<VaultTrackLinkEntity>
+
+    @Query("SELECT * FROM vault_track_links WHERE vault_track_id = :vaultTrackId LIMIT 1")
+    suspend fun getLinkByVaultId(vaultTrackId: String): VaultTrackLinkEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLink(link: VaultTrackLinkEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLinks(links: List<VaultTrackLinkEntity>)
+
+    @Query("DELETE FROM vault_track_links WHERE vault_track_id = :vaultTrackId")
+    suspend fun deleteLink(vaultTrackId: String)
+
+    @Query("DELETE FROM vault_track_links WHERE vault_track_id NOT IN (:activeVaultIds)")
+    suspend fun pruneOrphanLinks(activeVaultIds: List<String>)
+
+    @Query("DELETE FROM vault_track_links")
+    suspend fun clearAllLinks()
+
+    @Transaction
+    suspend fun replaceAllLinks(links: List<VaultTrackLinkEntity>) {
+        if (links.isEmpty()) {
+            clearAllLinks()
+        } else {
+            upsertLinks(links)
+            // Chunk pruning if a huge Vault ever exceeds SQLite's 999 bind parameter limit
+            if (links.size <= 900) {
+                pruneOrphanLinks(links.map { it.vaultTrackId })
+            } else {
+                val activeSet = links.mapTo(HashSet(links.size)) { it.vaultTrackId }
+                getAllLinksOnce()
+                    .filter { it.vaultTrackId !in activeSet }
+                    .forEach { deleteLink(it.vaultTrackId) }
+            }
+        }
+    }
+}
+

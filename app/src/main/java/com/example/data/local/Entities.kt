@@ -251,3 +251,59 @@ data class ArtistSummary(
     val albumCount: Int,
     val artworkPath: String?
 )
+
+object VaultMatchStatus {
+    const val MATCHED = "MATCHED"
+    const val REVIEW_NEEDED = "REVIEW_NEEDED"
+    const val UNMATCHED = "UNMATCHED"
+}
+
+object VaultMatchTier {
+    const val EXACT = "EXACT"
+    const val METADATA = "METADATA"
+    const val FUZZY = "FUZZY"
+    const val MANUAL = "MANUAL"
+    const val NONE = "NONE"
+}
+
+/**
+ * Device-local bridge table stored inside `purebit_library.db` (v2).
+ * Maps each portable `vault_track_id` from `purebit_vault.db` to a live playable
+ * `tracks.id` on this device without ever contaminating `purebit_vault.db` with paths.
+ */
+@Entity(
+    tableName = "vault_track_links",
+    foreignKeys = [
+        ForeignKey(
+            entity = TrackEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["local_track_id"],
+            onDelete = ForeignKey.SET_NULL
+        ),
+        ForeignKey(
+            entity = TrackEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["candidate_track_id"],
+            onDelete = ForeignKey.SET_NULL
+        )
+    ],
+    indices = [
+        Index(value = ["local_track_id"]),
+        Index(value = ["candidate_track_id"]),
+        Index(value = ["match_status"])
+    ]
+)
+data class VaultTrackLinkEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "vault_track_id") val vaultTrackId: String,
+    @ColumnInfo(name = "local_track_id") val localTrackId: String? = null,
+    @ColumnInfo(name = "match_status") val matchStatus: String = VaultMatchStatus.UNMATCHED,
+    @ColumnInfo(name = "match_tier") val matchTier: String = VaultMatchTier.NONE,
+    @ColumnInfo(name = "confidence") val confidence: Int = 0,
+    @ColumnInfo(name = "candidate_track_id") val candidateTrackId: String? = null,
+    @ColumnInfo(name = "candidate_confidence") val candidateConfidence: Int = 0,
+    @ColumnInfo(name = "match_reason") val matchReason: String = "",
+    @ColumnInfo(name = "is_manual_pin") val isManualPin: Boolean = false,
+    @ColumnInfo(name = "linked_at") val linkedAt: Long = System.currentTimeMillis()
+)
+

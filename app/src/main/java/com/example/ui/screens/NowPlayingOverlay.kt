@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.CircularProgressIndicator
@@ -188,6 +190,7 @@ fun MiniPlayerBar(
 fun FullNowPlayingOverlay(
     playback: PlaybackUiState,
     signalPath: SignalPathState,
+    isInVault: Boolean,
     onCollapse: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -196,6 +199,7 @@ fun FullNowPlayingOverlay(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onToggleVault: () -> Unit,
     onDownloadClick: () -> Unit,
     onOpenSignalPath: () -> Unit,
     onOpenQueue: () -> Unit,
@@ -310,6 +314,16 @@ fun FullNowPlayingOverlay(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = onToggleVault,
+                    modifier = Modifier.testTag("now_playing_vault_btn")
+                ) {
+                    Icon(
+                        imageVector = if (isInVault) Icons.Filled.BookmarkAdded else Icons.Outlined.BookmarkAdd,
+                        contentDescription = stringResource(if (isInVault) R.string.cd_in_vault else R.string.cd_save_to_vault),
+                        tint = if (isInVault) ext.hiResGold else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 IconButton(

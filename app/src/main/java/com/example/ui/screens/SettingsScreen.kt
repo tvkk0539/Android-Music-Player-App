@@ -16,15 +16,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.Usb
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -42,6 +47,8 @@ import com.example.audio.BitPerfectStatus
 import com.example.audio.SignalPathState
 import com.example.data.prefs.AudioEngineSettings
 import com.example.data.prefs.BufferProfile
+import com.example.data.vault.VaultReconciliationSummary
+import com.example.data.vault.VaultStats
 import com.example.ui.PureBitViewModel
 import com.example.ui.SystemHealthState
 import com.example.ui.theme.LocalPureBitColors
@@ -54,10 +61,13 @@ fun SettingsScreen(
     signalPath: SignalPathState,
     health: SystemHealthState,
     totalTracks: Int,
+    vaultStats: VaultStats,
+    vaultSummary: VaultReconciliationSummary,
     crashReportCount: Int,
     onOpenSystemHealth: () -> Unit,
     onOpenSignalPath: () -> Unit,
     onOpenDiagnostics: () -> Unit,
+    onOpenVaultReview: () -> Unit,
     bottomContentPadding: Dp
 ) {
     val ext = LocalPureBitColors.current
@@ -346,6 +356,141 @@ fun SettingsScreen(
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+
+        // Separate Lifetime Vault SQLite Database & Smart Bridge Status Card
+        item {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (vaultSummary.needsAttentionCount > 0 || vaultStats.trackCount > 0) {
+                        ext.hiResGold.copy(alpha = 0.55f)
+                    } else {
+                        ext.hairlineBorder
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_vault_status_card")
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.BookmarkAdded,
+                                contentDescription = null,
+                                tint = ext.hiResGold,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "LIFETIME VAULT · PUREBIT_VAULT.DB",
+                                style = MonoSpecStyle,
+                                color = ext.hiResGold
+                            )
+                        }
+                        if (vaultSummary.reviewNeededCount > 0) {
+                            Surface(
+                                color = ext.hiResGoldContainer,
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = "${vaultSummary.reviewNeededCount} REVIEW",
+                                    style = MonoSpecStyle,
+                                    color = ext.hiResGold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "${vaultStats.trackCount} curated track${if (vaultStats.trackCount == 1) "" else "s"} · ${vaultStats.albumCount} album${if (vaultStats.albumCount == 1) "" else "s"} · ${vaultStats.playlistCount} playlist${if (vaultStats.playlistCount == 1) "" else "s"}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    if (vaultSummary.totalVaultTracks > 0) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { vaultSummary.matchFraction },
+                            color = if (vaultSummary.unmatchedCount == 0 && vaultSummary.reviewNeededCount == 0) {
+                                ext.verifiedEmerald
+                            } else {
+                                ext.hiResGold
+                            },
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "BRIDGE: ${vaultSummary.matchedCount} linked · ${vaultSummary.reviewNeededCount} review · ${vaultSummary.unmatchedCount} missing" +
+                                if (vaultSummary.manualPinCount > 0) " (${vaultSummary.manualPinCount} pinned)" else "",
+                            style = MonoSpecStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Stored in a separate portable SQLite database with zero device file paths. Save tracks, albums, or playlists from your Library or Now Playing.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onOpenVaultReview,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("open_vault_review_btn")
+                        ) {
+                            Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (vaultSummary.needsAttentionCount > 0) {
+                                    "Review & Link (${vaultSummary.needsAttentionCount})"
+                                } else {
+                                    "Inspect Links"
+                                }
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.reconcileVaultNow(showFeedback = true) },
+                            enabled = !vaultSummary.isReconciling,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("reconcile_vault_now_btn")
+                        ) {
+                            if (vaultSummary.isReconciling) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Re-Match")
+                        }
+                    }
                 }
             }
         }

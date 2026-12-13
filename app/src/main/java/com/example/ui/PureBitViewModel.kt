@@ -23,6 +23,10 @@ import com.example.data.local.TrackEntity
 import com.example.data.local.TrackWithDownload
 import com.example.data.prefs.AudioEngineSettings
 import com.example.data.prefs.BufferProfile
+import com.example.data.vault.VaultReconciliationSummary
+import com.example.data.vault.VaultRepository
+import com.example.data.vault.VaultResolvedTrack
+import com.example.data.vault.VaultStats
 import com.example.diagnostics.CrashReport
 import com.example.diagnostics.CrashReportManager
 import com.example.diagnostics.CrashReportSummary
@@ -38,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -66,6 +71,8 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
 
     private val app = application as PureBitApplication
     private val repository = app.repository
+    private val vaultRepository = app.vaultRepository
+    private val vaultReconciliation = app.vaultReconciliationEngine
     private val playbackController = app.playbackController
     private val localScanner = app.localFolderScanner
     private val webDavClient = app.webDavClient
@@ -92,6 +99,18 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
 
     val downloads: StateFlow<List<DownloadWithTrack>> = repository.downloadsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val vaultSignatures: StateFlow<Set<String>> = vaultRepository.vaultSignatureSetFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val vaultStats: StateFlow<VaultStats> = vaultRepository.vaultStatsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), VaultStats())
+
+    val resolvedVaultTracks: StateFlow<List<VaultResolvedTrack>> = vaultReconciliation.resolvedVaultTracksFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val vaultReconciliationSummary: StateFlow<VaultReconciliationSummary> = vaultReconciliation.summaryFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), VaultReconciliationSummary())
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.state
     val signalPathState: StateFlow<SignalPathState> = app.usbDacAudioController.signalPath
@@ -201,6 +220,7 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
     fun deleteTrack(track: TrackEntity) {
         viewModelScope.launch {
             repository.deleteTrack(track.id)
+            vaultReconciliation.reconcileAll(triggerReason = "track_deleted")
             _snackbarEvents.tryEmit("Removed '${track.title}' from PureBit catalog")
         }
     }
@@ -244,7 +264,11 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
                 _scanProgress.value = progress
             }
             result.onSuccess { count ->
-                _snackbarEvents.tryEmit("Indexed $count local audio track${if (count == 1) "" else "s"}")
+                val recon = vaultReconciliation.reconcileAll(triggerReason = "local_folder_scan")
+                val suffix = if (recon.reviewNeededCount > 0) {
+                    " · ${recon.reviewNeededCount} Vault match${if (recon.reviewNeededCount == 1) "" else "es"} to review"
+                } else ""
+                _snackbarEvents.tryEmit("Indexed $count local audio track${if (count == 1) "" else "s"}$suffix")
             }.onFailure { err ->
                 _snackbarEvents.tryEmit("Folder scan failed: ${err.localizedMessage ?: "Unknown error"}")
             }
@@ -271,6 +295,7 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
                 _scanProgress.value = progress
             }
             res.onSuccess { count ->
+                vaultReconciliation.reconcileAll(triggerReason = "webdav_scan")
                 _snackbarEvents.tryEmit("Indexed $count cloud track${if (count == 1) "" else "s"} from WebDAV")
             }.onFailure { err ->
                 _snackbarEvents.tryEmit("WebDAV indexing failed: ${err.localizedMessage ?: "Check URL & credentials"}")
@@ -351,6 +376,7 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
             _snackbarEvents.tryEmit("Probing HTTPS stream headers...")
             val res = directUrlImporter.importDirectOrCatalogUrl(url, title, artist, album)
             res.onSuccess { count ->
+                vaultReconciliation.reconcileAll(triggerReason = "direct_url_import")
                 _snackbarEvents.tryEmit("Added $count HTTPS audio track${if (count == 1) "" else "s"}")
             }.onFailure { err ->
                 _snackbarEvents.tryEmit("Import failed: ${err.localizedMessage ?: "Invalid URL"}")
@@ -363,19 +389,25 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
             when (source.type) {
                 SourceType.LOCAL_FOLDER -> {
                     val res = localScanner.scanExistingSource(source) { _scanProgress.value = it }
-                    res.onSuccess { c -> _snackbarEvents.tryEmit("Rescanned '${source.name}' ($c tracks)") }
-                        .onFailure { e -> _snackbarEvents.tryEmit("Rescan failed: ${e.localizedMessage}") }
+                    res.onSuccess { c ->
+                        vaultReconciliation.reconcileAll(triggerReason = "rescan_local")
+                        _snackbarEvents.tryEmit("Rescanned '${source.name}' ($c tracks)")
+                    }.onFailure { e -> _snackbarEvents.tryEmit("Rescan failed: ${e.localizedMessage}") }
                 }
                 SourceType.WEBDAV -> {
                     val res = webDavClient.indexExistingSource(source) { _scanProgress.value = it }
-                    res.onSuccess { c -> _snackbarEvents.tryEmit("Synced '${source.name}' ($c tracks)") }
-                        .onFailure { e -> _snackbarEvents.tryEmit("WebDAV sync failed: ${e.localizedMessage}") }
+                    res.onSuccess { c ->
+                        vaultReconciliation.reconcileAll(triggerReason = "rescan_webdav")
+                        _snackbarEvents.tryEmit("Synced '${source.name}' ($c tracks)")
+                    }.onFailure { e -> _snackbarEvents.tryEmit("WebDAV sync failed: ${e.localizedMessage}") }
                 }
                 SourceType.DIRECT_URL -> {
                     if (source.rootUri.startsWith("http")) {
                         val res = directUrlImporter.importDirectOrCatalogUrl(source.rootUri, customAlbum = source.name)
-                        res.onSuccess { c -> _snackbarEvents.tryEmit("Refreshed catalog ($c tracks)") }
-                            .onFailure { e -> _snackbarEvents.tryEmit("Refresh failed: ${e.localizedMessage}") }
+                        res.onSuccess { c ->
+                            vaultReconciliation.reconcileAll(triggerReason = "rescan_url")
+                            _snackbarEvents.tryEmit("Refreshed catalog ($c tracks)")
+                        }.onFailure { e -> _snackbarEvents.tryEmit("Refresh failed: ${e.localizedMessage}") }
                     } else {
                         _snackbarEvents.tryEmit("Direct streams are up to date")
                     }
@@ -400,13 +432,18 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
                         .onSuccess { total += it }
                 }
             }
-            _snackbarEvents.tryEmit("Library sync complete ($total tracks verified)")
+            val recon = vaultReconciliation.reconcileAll(triggerReason = "rescan_all")
+            val vaultNote = if (recon.totalVaultTracks > 0) {
+                " · Vault: ${recon.matchedCount}/${recon.totalVaultTracks} linked"
+            } else ""
+            _snackbarEvents.tryEmit("Library sync complete ($total tracks verified$vaultNote)")
         }
     }
 
     fun deleteSource(source: MediaSourceEntity) {
         viewModelScope.launch {
             repository.deleteSource(source)
+            vaultReconciliation.reconcileAll(triggerReason = "source_deleted")
             _snackbarEvents.tryEmit("Removed source '${source.name}'")
         }
     }
@@ -533,4 +570,117 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
     fun showMessage(message: String) {
         _snackbarEvents.tryEmit(message)
     }
+
+    // Lifetime Vault Curation (Phase 1 — pure portable metadata, zero file paths)
+    fun isTrackInVault(track: TrackEntity, signatures: Set<String>): Boolean =
+        VaultRepository.signatureFor(track) in signatures
+
+    fun toggleTrackInVault(track: TrackEntity) {
+        viewModelScope.launch {
+            val sig = VaultRepository.signatureFor(track)
+            if (sig in vaultSignatures.value) {
+                vaultRepository.removeTrackFromVaultByTrack(track)
+                vaultReconciliation.reconcileAll(triggerReason = "vault_remove")
+                _snackbarEvents.tryEmit("Removed '${track.title}' from My Vault")
+            } else {
+                val (_, newlyAdded) = vaultRepository.addTrackToVault(track)
+                vaultReconciliation.reconcileAll(triggerReason = "vault_add")
+                _snackbarEvents.tryEmit(
+                    if (newlyAdded) "Saved '${track.title}' to My Lifetime Vault"
+                    else "'${track.title}' updated in My Lifetime Vault"
+                )
+            }
+        }
+    }
+
+    fun addTracksToVault(label: String, tracks: List<TrackEntity>) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            val result = vaultRepository.addTracksBatchToVault(tracks)
+            vaultReconciliation.reconcileAll(triggerReason = "vault_batch_add")
+            val msg = when {
+                result.newlyAdded > 0 && result.alreadyPresent > 0 ->
+                    "Saved ${result.newlyAdded} new track${if (result.newlyAdded == 1) "" else "s"} from '$label' to My Vault (${result.alreadyPresent} already saved)"
+                result.newlyAdded > 0 ->
+                    "Saved ${result.newlyAdded} track${if (result.newlyAdded == 1) "" else "s"} from '$label' to My Lifetime Vault"
+                else ->
+                    "All ${result.totalProcessed} tracks from '$label' are already in My Vault"
+            }
+            _snackbarEvents.tryEmit(msg)
+        }
+    }
+
+    fun copyPlaylistToVault(playlist: PlaylistWithCount) {
+        viewModelScope.launch {
+            val tracks = repository.observePlaylistTracks(playlist.playlist.id).first().map { it.track }
+            val result = vaultRepository.copyPlaylistToVault(
+                playlistName = playlist.playlist.name,
+                description = playlist.playlist.description,
+                tracks = tracks
+            )
+            vaultReconciliation.reconcileAll(triggerReason = "vault_playlist_copy")
+            _snackbarEvents.tryEmit(
+                "Saved playlist '${playlist.playlist.name}' (${result.totalProcessed} tracks) to My Lifetime Vault"
+            )
+        }
+    }
+
+    // Cross-DB Vault Reconciliation Bridge & Review Queue (Phase 2)
+    fun reconcileVaultNow(showFeedback: Boolean = true) {
+        viewModelScope.launch {
+            val result = vaultReconciliation.reconcileAll(triggerReason = "manual_button")
+            if (showFeedback) {
+                val msg = if (result.totalVaultTracks == 0) {
+                    "Your Lifetime Vault is empty — save favorite tracks first"
+                } else {
+                    "Vault matched ${result.matchedCount}/${result.totalVaultTracks} (${result.reviewNeededCount} review, ${result.unmatchedCount} missing) in ${result.durationMs}ms"
+                }
+                _snackbarEvents.tryEmit(msg)
+            }
+        }
+    }
+
+    fun approveVaultCandidate(vaultTrackId: String, title: String) {
+        viewModelScope.launch {
+            val ok = vaultReconciliation.approveCandidate(vaultTrackId)
+            if (ok) {
+                _snackbarEvents.tryEmit("Linked '$title' and pinned to this device")
+            } else {
+                _snackbarEvents.tryEmit("Suggested file is no longer available — pick manually")
+            }
+        }
+    }
+
+    fun approveAllVaultCandidates() {
+        viewModelScope.launch {
+            val count = vaultReconciliation.approveAllCandidates()
+            if (count > 0) {
+                _snackbarEvents.tryEmit("Confirmed & linked $count Vault match${if (count == 1) "" else "es"}")
+            }
+        }
+    }
+
+    fun rejectVaultCandidate(vaultTrackId: String, title: String) {
+        viewModelScope.launch {
+            vaultReconciliation.rejectCandidate(vaultTrackId)
+            _snackbarEvents.tryEmit("Dismissed suggestion for '$title'")
+        }
+    }
+
+    fun pinVaultManualLink(vaultTrackId: String, vaultTitle: String, localTrack: TrackEntity) {
+        viewModelScope.launch {
+            val ok = vaultReconciliation.pinManualLink(vaultTrackId, localTrack.id)
+            if (ok) {
+                _snackbarEvents.tryEmit("Manually linked '$vaultTitle' → '${localTrack.title}'")
+            }
+        }
+    }
+
+    fun clearVaultManualPin(vaultTrackId: String, title: String) {
+        viewModelScope.launch {
+            vaultReconciliation.clearManualPin(vaultTrackId)
+            _snackbarEvents.tryEmit("Removed manual pin for '$title' and re-matched")
+        }
+    }
 }
+

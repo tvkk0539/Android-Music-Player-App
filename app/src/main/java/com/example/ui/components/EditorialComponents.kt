@@ -18,10 +18,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -183,8 +185,10 @@ fun SignalPathPill(
 fun TrackListItem(
     item: TrackWithDownload,
     isCurrentlyPlaying: Boolean,
+    isInVault: Boolean = false,
     onPlayClick: () -> Unit,
     onFavoriteClick: () -> Unit,
+    onToggleVaultClick: () -> Unit = {},
     onDownloadClick: () -> Unit,
     onAddToPlaylistClick: () -> Unit,
     onDeleteTrackClick: () -> Unit,
@@ -279,6 +283,14 @@ fun TrackListItem(
                     tint = originTint,
                     modifier = Modifier.size(14.dp)
                 )
+                if (isInVault) {
+                    Icon(
+                        imageVector = Icons.Filled.BookmarkAdded,
+                        contentDescription = stringResource(R.string.cd_in_vault),
+                        tint = ext.hiResGold,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
                 if (track.durationMs > 0L) {
                     Text(
                         text = formatDuration(track.durationMs),
@@ -347,6 +359,29 @@ fun TrackListItem(
                 onDismissRequest = { menuExpanded = false },
                 containerColor = MaterialTheme.colorScheme.surfaceVariant
             ) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = if (isInVault) {
+                                stringResource(R.string.vault_remove_action)
+                            } else {
+                                stringResource(R.string.vault_add_action)
+                            },
+                            color = if (isInVault) ext.hiResGold else MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (isInVault) Icons.Filled.BookmarkAdded else Icons.Outlined.BookmarkAdd,
+                            contentDescription = null,
+                            tint = if (isInVault) ext.hiResGold else MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onToggleVaultClick()
+                    }
+                )
                 DropdownMenuItem(
                     text = { Text(if (track.isFavorite) "Remove from Favorites" else "Add to Favorites") },
                     leadingIcon = {

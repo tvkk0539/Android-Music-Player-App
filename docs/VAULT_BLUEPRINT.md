@@ -1,6 +1,6 @@
 # PureBit Lifetime Vault & Google Drive Sync — Architecture Blueprint
 
-> **Status:** Approved Design · Ready for Phase 1  
+> **Status:** Phase 2 Complete · Ready for Phase 3  
 > **Owner:** PureBit Architecture  
 > **Scope:** Dual-Database Lifetime Curation (`purebit_vault.db` ↔ `purebit_library.db`), Cross-DB Smart Reconciliation Engine, Vault Mode Switcher, Atomic SQLite Backup/Restore, and Native Google Drive Connect (`PureBit Vault Backups/`).
 
@@ -165,12 +165,12 @@ SQLite runs in WAL (Write-Ahead Logging) mode by default on Room—simply copyin
 
 Each phase is built, compile-verified, and ready to test on your phone independently:
 
-- [ ] **Phase 1 — Separate Vault Database (`purebit_vault.db`) & Manual Curation**
+- [x] **Phase 1 — Separate Vault Database (`purebit_vault.db`) & Manual Curation** *(Completed)*
   - Create `VaultEntities.kt`, `VaultDaos.kt`, `PureBitVaultDatabase.kt`, `TrackMetadataNormalizer.kt`, `VaultRepository.kt`.
   - Add manual **"Add to My Vault"** actions (Song menu, Album header, Playlist header, and Now Playing screen) + **"Already in Vault"** indicator badge.
   - Strictly zero file paths stored in `purebit_vault.db`.
 
-- [ ] **Phase 2 — Cross-DB Reconciliation Engine ("Vault Bridge") & Review Queue**
+- [x] **Phase 2 — Cross-DB Reconciliation Engine ("Vault Bridge") & Review Queue** *(Completed)*
   - Non-destructive `MIGRATION_1_2` on `purebit_library.db` adding `vault_track_links` + `VaultLinkDao`.
   - Implement `VaultReconciliationEngine.kt` (Exact → Metadata → Fuzzy → Manual Pin).
   - Auto-run reconciliation after every local/WebDAV scan and Vault addition.

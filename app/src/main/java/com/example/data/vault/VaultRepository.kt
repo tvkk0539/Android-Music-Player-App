@@ -1,0 +1,331 @@
+package com.example.data.vault
+
+import android.content.Context
+import androidx.sqlite.db.SimpleSQLiteQuery
+import com.example.BuildConfig
+import com.example.data.local.TrackEntity
+import com.example.diagnostics.CrashReportManager
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
+
+data class VaultBatchResult(
+    val newlyAdded: Int,
+    val alreadyPresent: Int,
+    val totalProcessed: Int
+)
+
+/**
+ * Repository for the separate `purebit_vault.db` Lifetime Vault database.
+ *
+ * Key architectural guarantees:
+ * - Strictly copies portable metadata ONLY (zero file URIs, zero local paths, zero source IDs).
+ * - All writes serialize through [vaultMutex] and stamp `last_modified_ms` in `vault_meta`.
+ * - Reactive flows automatically rebind whenever [notifyDatabaseReplaced] increments [dbEpoch],
+ *   enabling hot reload after atomic Google Drive / SAF restore in Phases 4 & 5.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class VaultRepository(context: Context) {
+
+    private val appContext = context.applicationContext
+    val vaultMutex = Mutex()
+    private val dbEpoch = MutableStateFlow(0L)
+
+    private fun db(): PureBitVaultDatabase = PureBitVaultDatabase.getInstance(appContext)
+
+    val allVaultTracksFlow: Flow<List<VaultTrackEntity>> = dbEpoch.flatMapLatest {
+        db().vaultTrackDao().observeAllVaultTracks()
+    }
+
+    val vaultSignatureSetFlow: Flow<Set<String>> = dbEpoch.flatMapLatest {
+        db().vaultTrackDao().observeAllSignatureHashes().map { it.toHashSet() }
+    }
+
+    val vaultAlbumsFlow: Flow<List<VaultAlbumSummary>> = dbEpoch.flatMapLatest {
+        db().vaultTrackDao().observeVaultAlbums()
+    }
+
+    val vaultArtistsFlow: Flow<List<VaultArtistSummary>> = dbEpoch.flatMapLatest {
+        db().vaultTrackDao().observeVaultArtists()
+    }
+
+    val vaultPlaylistsFlow: Flow<List<VaultPlaylistWithCount>> = dbEpoch.flatMapLatest {
+        db().vaultPlaylistDao().observeVaultPlaylistsWithCounts()
+    }
+
+    val vaultStatsFlow: Flow<VaultStats> = dbEpoch.flatMapLatest {
+        val trackDao = db().vaultTrackDao()
+        val playlistDao = db().vaultPlaylistDao()
+        combine(
+            trackDao.observeTrackCount(),
+            trackDao.observeAlbumCount(),
+            playlistDao.observePlaylistCount(),
+            trackDao.observeFavoriteCount()
+        ) { tracks, albums, playlists, favorites ->
+            VaultStats(
+                trackCount = tracks,
+                albumCount = albums,
+                playlistCount = playlists,
+                favoriteCount = favorites
+            )
+        }
+    }
+
+    fun observeVaultPlaylistTracks(playlistId: String): Flow<List<VaultTrackEntity>> =
+        dbEpoch.flatMapLatest {
+            db().vaultPlaylistDao().observeVaultPlaylistTracks(playlistId)
+        }
+
+    suspend fun getAllVaultTracksOnce(): List<VaultTrackEntity> = vaultMutex.withLock {
+        db().vaultTrackDao().getAllVaultTracksOnce()
+    }
+
+    /**
+     * Manually curates a single track from the internal discovery index into `purebit_vault.db`.
+     * Strips all device-specific path/URI fields and deduplicates by portable signature + duration.
+     *
+     * @return Pair(vaultTrackId, wasNewlyAdded)
+     */
+    suspend fun addTrackToVault(source: TrackEntity): Pair<String, Boolean> = vaultMutex.withLock {
+        val result = upsertPortableTrackLocked(source)
+        touchLastModifiedLocked()
+        if (result.second) {
+            CrashReportManager.recordBreadcrumb(
+                "VAULT",
+                "Added track codec=${source.codec} ${source.bitDepth}bit/${source.sampleRateHz}Hz"
+            )
+        }
+        result
+    }
+
+    /**
+     * Removes a track from `purebit_vault.db` matching the given internal track's portable signature.
+     */
+    suspend fun removeTrackFromVaultByTrack(source: TrackEntity): Boolean = vaultMutex.withLock {
+        val dao = db().vaultTrackDao()
+        val signature = TrackMetadataNormalizer.computeSignatureHash(source.title, source.artist, source.album)
+        val matches = dao.findBySignatureHash(signature)
+        if (matches.isEmpty()) return@withLock false
+        matches.forEach { dao.deleteById(it.vaultId) }
+        touchLastModifiedLocked()
+        CrashReportManager.recordBreadcrumb("VAULT", "Removed track from Vault")
+        true
+    }
+
+    suspend fun removeVaultTrack(vaultId: String) = vaultMutex.withLock {
+        db().vaultTrackDao().deleteById(vaultId)
+        touchLastModifiedLocked()
+    }
+
+    suspend fun toggleVaultFavorite(vaultId: String, currentFavorite: Boolean) = vaultMutex.withLock {
+        db().vaultTrackDao().setFavorite(vaultId, !currentFavorite)
+        touchLastModifiedLocked()
+    }
+
+    /**
+     * Manually copies an entire Album or Artist's selected tracks into `purebit_vault.db`.
+     */
+    suspend fun addTracksBatchToVault(tracks: List<TrackEntity>): VaultBatchResult = vaultMutex.withLock {
+        var added = 0
+        var existing = 0
+        for (track in tracks) {
+            val (_, isNew) = upsertPortableTrackLocked(track)
+            if (isNew) added++ else existing++
+        }
+        if (added > 0) {
+            touchLastModifiedLocked()
+            CrashReportManager.recordBreadcrumb("VAULT", "Batch curated $added new tracks ($existing already in Vault)")
+        }
+        VaultBatchResult(
+            newlyAdded = added,
+            alreadyPresent = existing,
+            totalProcessed = tracks.size
+        )
+    }
+
+    /**
+     * Manually copies an internal playlist (and every track inside it) into `purebit_vault.db`,
+     * preserving exact track ordering with zero device file paths.
+     */
+    suspend fun copyPlaylistToVault(
+        playlistName: String,
+        description: String,
+        tracks: List<TrackEntity>
+    ): VaultBatchResult = vaultMutex.withLock {
+        val cleanName = playlistName.trim().ifBlank { "Curated Playlist" }
+        val playlistDao = db().vaultPlaylistDao()
+        val now = System.currentTimeMillis()
+
+        val existingPlaylist = playlistDao.findByNameIgnoreCase(cleanName)
+        val targetPlaylistId = existingPlaylist?.id ?: "vp_${UUID.randomUUID().toString().take(16)}"
+
+        playlistDao.upsertPlaylist(
+            VaultPlaylistEntity(
+                id = targetPlaylistId,
+                name = cleanName,
+                description = description.trim().ifBlank { existingPlaylist?.description.orEmpty() },
+                createdAt = existingPlaylist?.createdAt ?: now,
+                updatedAt = now
+            )
+        )
+
+        var addedTracks = 0
+        var existingTracks = 0
+        var nextPos = (playlistDao.getMaxPosition(targetPlaylistId) + 1).coerceAtLeast(0)
+        val crossRefs = mutableListOf<VaultPlaylistTrackCrossRef>()
+
+        for (track in tracks) {
+            val (vaultTrackId, isNew) = upsertPortableTrackLocked(track)
+            if (isNew) addedTracks++ else existingTracks++
+            crossRefs.add(
+                VaultPlaylistTrackCrossRef(
+                    playlistId = targetPlaylistId,
+                    vaultTrackId = vaultTrackId,
+                    position = nextPos++,
+                    addedAt = now
+                )
+            )
+        }
+
+        if (crossRefs.isNotEmpty()) {
+            playlistDao.upsertTrackCrossRefs(crossRefs)
+        }
+        touchLastModifiedLocked()
+        CrashReportManager.recordBreadcrumb(
+            "VAULT",
+            "Copied playlist ($cleanName) with ${tracks.size} tracks ($addedTracks new)"
+        )
+        VaultBatchResult(
+            newlyAdded = addedTracks,
+            alreadyPresent = existingTracks,
+            totalProcessed = tracks.size
+        )
+    }
+
+    suspend fun createVaultPlaylist(name: String, description: String = ""): String = vaultMutex.withLock {
+        val id = "vp_${UUID.randomUUID().toString().take(16)}"
+        val now = System.currentTimeMillis()
+        db().vaultPlaylistDao().upsertPlaylist(
+            VaultPlaylistEntity(
+                id = id,
+                name = name.trim(),
+                description = description.trim(),
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+        touchLastModifiedLocked()
+        id
+    }
+
+    suspend fun deleteVaultPlaylist(playlistId: String) = vaultMutex.withLock {
+        db().vaultPlaylistDao().deletePlaylist(playlistId)
+        touchLastModifiedLocked()
+    }
+
+    /**
+     * Flushes WAL journal into `purebit_vault.db` before atomic backup (used by Phase 4/5).
+     */
+    suspend fun checkpointWalLocked() {
+        db().vaultMetaDao().checkpoint(SimpleSQLiteQuery("PRAGMA wal_checkpoint(TRUNCATE)"))
+    }
+
+    /**
+     * Notifies all reactive collectors to re-subscribe to a freshly reopened `purebit_vault.db`.
+     */
+    fun notifyDatabaseReplaced() {
+        dbEpoch.value = dbEpoch.value + 1L
+    }
+
+    private suspend fun upsertPortableTrackLocked(source: TrackEntity): Pair<String, Boolean> {
+        val dao = db().vaultTrackDao()
+        val normTitle = TrackMetadataNormalizer.normalizeTitle(source.title)
+        val normArtist = TrackMetadataNormalizer.normalizeArtist(source.artist)
+        val normAlbum = TrackMetadataNormalizer.normalizeAlbum(source.album)
+        val signatureHash = TrackMetadataNormalizer.computeSignatureHash(source.title, source.artist, source.album)
+
+        // Check if an equivalent track is already curated in the Vault
+        val existingMatches = dao.findBySignatureHash(signatureHash)
+        val existing = existingMatches.firstOrNull { candidate ->
+            candidate.durationMs == 0L || source.durationMs == 0L ||
+                kotlin.math.abs(candidate.durationMs - source.durationMs) <= 4_000L
+        }
+
+        val now = System.currentTimeMillis()
+        if (existing != null) {
+            // Enrich any missing technical specs without losing curated timestamp or favorite state
+            val enriched = existing.copy(
+                albumArtist = existing.albumArtist.ifBlank { source.albumArtist },
+                trackNumber = if (existing.trackNumber > 0) existing.trackNumber else source.trackNumber,
+                year = if (existing.year > 0) existing.year else source.year,
+                genre = existing.genre.ifBlank { source.genre },
+                durationMs = if (existing.durationMs > 0L) existing.durationMs else source.durationMs,
+                codec = if (existing.codec == "AUDIO" && source.codec != "AUDIO") source.codec else existing.codec,
+                sampleRateHz = maxOf(existing.sampleRateHz, source.sampleRateHz),
+                bitDepth = maxOf(existing.bitDepth, source.bitDepth),
+                bitrateKbps = maxOf(existing.bitrateKbps, source.bitrateKbps),
+                channels = if (existing.channels > 0) existing.channels else source.channels,
+                fileSizeBytes = if (existing.fileSizeBytes > 0L) existing.fileSizeBytes else source.fileSizeBytes,
+                isLossless = existing.isLossless || source.isLossless,
+                isHiRes = existing.isHiRes || source.isHiRes,
+                isFavorite = existing.isFavorite || source.isFavorite,
+                updatedAt = now
+            )
+            dao.upsert(enriched)
+            return existing.vaultId to false
+        }
+
+        val portableId = TrackMetadataNormalizer.computePortableVaultTrackId(
+            title = source.title,
+            artist = source.artist,
+            album = source.album,
+            durationMs = source.durationMs
+        )
+        val entity = VaultTrackEntity(
+            vaultId = portableId,
+            title = source.title.trim(),
+            artist = source.artist.trim(),
+            album = source.album.trim(),
+            albumArtist = source.albumArtist.trim(),
+            trackNumber = source.trackNumber,
+            discNumber = source.discNumber,
+            year = source.year,
+            genre = source.genre.trim(),
+            durationMs = source.durationMs,
+            codec = source.codec,
+            sampleRateHz = source.sampleRateHz,
+            bitDepth = source.bitDepth,
+            bitrateKbps = source.bitrateKbps,
+            channels = source.channels,
+            fileSizeBytes = source.fileSizeBytes,
+            isLossless = source.isLossless,
+            isHiRes = source.isHiRes,
+            isFavorite = source.isFavorite,
+            normTitle = normTitle,
+            normArtist = normArtist,
+            normAlbum = normAlbum,
+            signatureHash = signatureHash,
+            curatedAt = now,
+            updatedAt = now
+        )
+        dao.upsert(entity)
+        return portableId to true
+    }
+
+    private suspend fun touchLastModifiedLocked() {
+        val metaDao = db().vaultMetaDao()
+        metaDao.put(VaultMetaEntity("last_modified_ms", System.currentTimeMillis().toString()))
+        metaDao.put(VaultMetaEntity("app_version", BuildConfig.VERSION_NAME))
+    }
+
+    companion object {
+        fun signatureFor(track: TrackEntity): String =
+            TrackMetadataNormalizer.computeSignatureHash(track.title, track.artist, track.album)
+    }
+}

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Person
@@ -114,11 +115,14 @@ fun LibraryScreen(
     albums: List<AlbumSummary>,
     artists: List<ArtistSummary>,
     playlists: List<PlaylistWithCount>,
+    vaultSignatures: Set<String>,
+    vaultReviewNeededCount: Int,
     currentTrackId: String?,
     signalPath: SignalPathState,
     scanProgress: ScanProgress,
     onOpenSources: () -> Unit,
     onOpenSignalPath: () -> Unit,
+    onOpenVaultReview: () -> Unit,
     bottomContentPadding: androidx.compose.ui.unit.Dp
 ) {
     val ext = LocalPureBitColors.current
@@ -178,6 +182,36 @@ fun LibraryScreen(
             SignalPathPill(signalPath = signalPath, onClick = onOpenSignalPath)
         }
 
+        if (vaultReviewNeededCount > 0) {
+            Surface(
+                onClick = onOpenVaultReview,
+                color = ext.hiResGoldContainer,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, ext.hiResGold.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp)
+                    .testTag("library_vault_review_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "$vaultReviewNeededCount Vault match${if (vaultReviewNeededCount == 1) "" else "es"} ready to review",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ext.hiResGold
+                    )
+                    Text(
+                        text = "REVIEW →",
+                        style = MonoSpecStyle,
+                        color = ext.hiResGold
+                    )
+                }
+            }
+        }
+
         if (scanProgress.isScanning) {
             Surface(
                 modifier = Modifier
@@ -217,6 +251,7 @@ fun LibraryScreen(
                 drilldown = currentDrill,
                 viewModel = viewModel,
                 allTracks = allTracks,
+                vaultSignatures = vaultSignatures,
                 currentTrackId = currentTrackId,
                 bottomContentPadding = bottomContentPadding,
                 onBack = { drilldown = null },
@@ -349,8 +384,10 @@ fun LibraryScreen(
                                 TrackListItem(
                                     item = item,
                                     isCurrentlyPlaying = item.track.id == currentTrackId,
+                                    isInVault = viewModel.isTrackInVault(item.track, vaultSignatures),
                                     onPlayClick = { viewModel.playQueue(filteredTracks, index) },
                                     onFavoriteClick = { viewModel.toggleFavorite(item.track) },
+                                    onToggleVaultClick = { viewModel.toggleTrackInVault(item.track) },
                                     onDownloadClick = { viewModel.enqueueDownload(item.track) },
                                     onAddToPlaylistClick = { trackForPlaylistPicker = item.track },
                                     onDeleteTrackClick = { viewModel.deleteTrack(item.track) }
@@ -600,6 +637,16 @@ fun LibraryScreen(
                                             )
                                         }
                                         IconButton(
+                                            onClick = { viewModel.copyPlaylistToVault(pwc) },
+                                            modifier = Modifier.testTag("save_playlist_vault_${pwc.playlist.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.BookmarkAdd,
+                                                contentDescription = stringResource(R.string.cd_save_to_vault),
+                                                tint = ext.hiResGold
+                                            )
+                                        }
+                                        IconButton(
                                             onClick = { viewModel.deletePlaylist(pwc.playlist.id, pwc.playlist.name) }
                                         ) {
                                             Icon(
@@ -742,6 +789,7 @@ private fun DrilldownView(
     drilldown: LibraryDrilldown,
     viewModel: PureBitViewModel,
     allTracks: List<TrackWithDownload>,
+    vaultSignatures: Set<String>,
     currentTrackId: String?,
     bottomContentPadding: androidx.compose.ui.unit.Dp,
     onBack: () -> Unit,
@@ -797,6 +845,28 @@ private fun DrilldownView(
                 )
             }
             if (tracks.isNotEmpty()) {
+                IconButton(
+                    onClick = {
+                        when (drilldown) {
+                            is LibraryDrilldown.Playlist -> viewModel.copyPlaylistToVault(drilldown.item)
+                            is LibraryDrilldown.Album -> viewModel.addTracksToVault(
+                                drilldown.summary.album,
+                                tracks.map { it.track }
+                            )
+                            is LibraryDrilldown.Artist -> viewModel.addTracksToVault(
+                                drilldown.summary.artist,
+                                tracks.map { it.track }
+                            )
+                        }
+                    },
+                    modifier = Modifier.testTag("drilldown_save_vault_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.BookmarkAdd,
+                        contentDescription = stringResource(R.string.cd_save_to_vault),
+                        tint = ext.hiResGold
+                    )
+                }
                 Button(
                     onClick = { viewModel.playQueue(tracks, 0) },
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
@@ -817,8 +887,10 @@ private fun DrilldownView(
                 TrackListItem(
                     item = item,
                     isCurrentlyPlaying = item.track.id == currentTrackId,
+                    isInVault = viewModel.isTrackInVault(item.track, vaultSignatures),
                     onPlayClick = { viewModel.playQueue(tracks, index) },
                     onFavoriteClick = { viewModel.toggleFavorite(item.track) },
+                    onToggleVaultClick = { viewModel.toggleTrackInVault(item.track) },
                     onDownloadClick = { viewModel.enqueueDownload(item.track) },
                     onAddToPlaylistClick = { onAddToPlaylist(item.track) },
                     onDeleteTrackClick = {

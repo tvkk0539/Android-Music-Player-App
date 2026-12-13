@@ -13,6 +13,7 @@ import com.example.data.local.PlaylistWithCount
 import com.example.data.local.PureBitDatabase
 import com.example.data.local.TrackEntity
 import com.example.data.local.TrackWithDownload
+import com.example.data.local.VaultTrackLinkEntity
 import com.example.data.prefs.AudioEngineSettings
 import com.example.data.prefs.BufferProfile
 import com.example.data.prefs.PureBitPreferences
@@ -30,6 +31,7 @@ class PureBitRepository(
     private val downloadDao = database.downloadDao()
     private val playlistDao = database.playlistDao()
     private val sessionDao = database.playbackSessionDao()
+    private val vaultLinkDao = database.vaultLinkDao()
 
     val settingsFlow: Flow<AudioEngineSettings> = preferences.settingsFlow
     val sourcesFlow: Flow<List<MediaSourceEntity>> = sourceDao.observeAllSources()
@@ -37,6 +39,7 @@ class PureBitRepository(
     val downloadsFlow: Flow<List<DownloadWithTrack>> = downloadDao.observeAllDownloadsWithTracks()
     val playlistsFlow: Flow<List<PlaylistWithCount>> = playlistDao.observePlaylistsWithCounts()
     val totalTrackCountFlow: Flow<Int> = trackDao.observeTotalTrackCount()
+    val vaultLinksFlow: Flow<List<VaultTrackLinkEntity>> = vaultLinkDao.observeAllLinks()
 
     val albumsFlow: Flow<List<AlbumSummary>> = allTracksFlow.map { tracks ->
         tracks
@@ -262,6 +265,21 @@ class PureBitRepository(
         val ordered = queueItems.mapNotNull { trackMap[it.trackId] }
         return session to ordered
     }
+
+    // Vault Bridge (device-local link storage inside purebit_library.db)
+    suspend fun getAllTracksOnce(): List<TrackEntity> = trackDao.getAllTracksOnce()
+
+    suspend fun getAllVaultLinksOnce(): List<VaultTrackLinkEntity> = vaultLinkDao.getAllLinksOnce()
+
+    suspend fun getVaultLink(vaultTrackId: String): VaultTrackLinkEntity? =
+        vaultLinkDao.getLinkByVaultId(vaultTrackId)
+
+    suspend fun upsertVaultLink(link: VaultTrackLinkEntity) = vaultLinkDao.upsertLink(link)
+
+    suspend fun replaceAllVaultLinks(links: List<VaultTrackLinkEntity>) =
+        vaultLinkDao.replaceAllLinks(links)
+
+    suspend fun deleteVaultLink(vaultTrackId: String) = vaultLinkDao.deleteLink(vaultTrackId)
 
     // Preferences pass-through
     suspend fun setOnboardingCompleted(completed: Boolean) = preferences.setOnboardingCompleted(completed)

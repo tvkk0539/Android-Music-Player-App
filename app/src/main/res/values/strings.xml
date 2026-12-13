@@ -45,4 +45,10 @@
     <string name="diagnostics_send_snapshot">Send Bug Report Snapshot</string>
     <string name="diagnostics_clear_all">Clear All Reports</string>
     <string name="diagnostics_dismiss">Dismiss</string>
+
+    <!-- Lifetime Vault -->
+    <string name="cd_save_to_vault">Save to Lifetime Vault</string>
+    <string name="cd_in_vault">Saved in Lifetime Vault</string>
+    <string name="vault_add_action">Save to My Vault</string>
+    <string name="vault_remove_action">Remove from My Vault</string>
 </resources>

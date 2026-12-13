@@ -77,6 +77,7 @@ import com.example.ui.screens.QueueBottomSheet
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SignalPathBottomSheet
 import com.example.ui.screens.SourcesScreen
+import com.example.ui.screens.VaultReviewSheet
 import com.example.ui.theme.LocalPureBitColors
 import com.example.ui.theme.PureBitTheme
 
@@ -127,6 +128,10 @@ fun PureBitAppShell(
     val systemHealth by viewModel.systemHealth.collectAsStateWithLifecycle()
     val webDavBrowser by viewModel.webDavBrowser.collectAsStateWithLifecycle()
     val offlineStorageBytes by viewModel.offlineStorageBytes.collectAsStateWithLifecycle()
+    val vaultSignatures by viewModel.vaultSignatures.collectAsStateWithLifecycle()
+    val vaultStats by viewModel.vaultStats.collectAsStateWithLifecycle()
+    val resolvedVaultTracks by viewModel.resolvedVaultTracks.collectAsStateWithLifecycle()
+    val vaultSummary by viewModel.vaultReconciliationSummary.collectAsStateWithLifecycle()
     val pendingCrashReport by viewModel.pendingCrashReport.collectAsStateWithLifecycle()
     val crashReports by viewModel.crashReports.collectAsStateWithLifecycle()
 
@@ -137,6 +142,7 @@ fun PureBitAppShell(
     var showSignalPathSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showDiagnosticsSheet by remember { mutableStateOf(false) }
+    var showVaultReviewSheet by remember { mutableStateOf(false) }
     var inspectedCrashReport by remember { mutableStateOf<CrashReport?>(null) }
 
     val activeDownloadCount = remember(downloads) {
@@ -306,11 +312,14 @@ fun PureBitAppShell(
                                 albums = albums,
                                 artists = artists,
                                 playlists = playlists,
+                                vaultSignatures = vaultSignatures,
+                                vaultReviewNeededCount = vaultSummary.reviewNeededCount,
                                 currentTrackId = playback.currentTrack?.track?.id,
                                 signalPath = signalPath,
                                 scanProgress = scanProgress,
                                 onOpenSources = { activeTab = PureBitDestination.SOURCES },
                                 onOpenSignalPath = { showSignalPathSheet = true },
+                                onOpenVaultReview = { showVaultReviewSheet = true },
                                 bottomContentPadding = contentBottomPadding
                             )
 
@@ -336,6 +345,8 @@ fun PureBitAppShell(
                                 signalPath = signalPath,
                                 health = systemHealth,
                                 totalTracks = allTracks.size,
+                                vaultStats = vaultStats,
+                                vaultSummary = vaultSummary,
                                 crashReportCount = crashReports.size,
                                 onOpenSystemHealth = { showSystemHealthModal = true },
                                 onOpenSignalPath = { showSignalPathSheet = true },
@@ -343,6 +354,7 @@ fun PureBitAppShell(
                                     viewModel.refreshCrashReports()
                                     showDiagnosticsSheet = true
                                 },
+                                onOpenVaultReview = { showVaultReviewSheet = true },
                                 bottomContentPadding = contentBottomPadding
                             )
                         }
@@ -367,9 +379,11 @@ fun PureBitAppShell(
             enter = slideInVertically(initialOffsetY = { it }),
             exit = slideOutVertically(targetOffsetY = { it })
         ) {
+            val activeTrackEntity = playback.currentTrack?.track
             FullNowPlayingOverlay(
                 playback = playback,
                 signalPath = signalPath,
+                isInVault = activeTrackEntity != null && viewModel.isTrackInVault(activeTrackEntity, vaultSignatures),
                 onCollapse = { showNowPlaying = false },
                 onTogglePlayPause = { viewModel.togglePlayPause() },
                 onSkipNext = { viewModel.skipNext() },
@@ -379,6 +393,9 @@ fun PureBitAppShell(
                 onCycleRepeat = { viewModel.cycleRepeatMode() },
                 onToggleFavorite = {
                     playback.currentTrack?.track?.let { viewModel.toggleFavorite(it) }
+                },
+                onToggleVault = {
+                    playback.currentTrack?.track?.let { viewModel.toggleTrackInVault(it) }
                 },
                 onDownloadClick = {
                     playback.currentTrack?.track?.let { viewModel.enqueueDownload(it) }
@@ -433,6 +450,29 @@ fun PureBitAppShell(
                 },
                 onClearAll = { viewModel.clearAllCrashReports() },
                 onDismiss = { showDiagnosticsSheet = false }
+            )
+        }
+
+        if (showVaultReviewSheet) {
+            VaultReviewSheet(
+                resolvedTracks = resolvedVaultTracks,
+                summary = vaultSummary,
+                allLocalTracks = allTracks,
+                onReconcileNow = { viewModel.reconcileVaultNow(showFeedback = true) },
+                onApproveCandidate = { vaultTrackId, title ->
+                    viewModel.approveVaultCandidate(vaultTrackId, title)
+                },
+                onApproveAllCandidates = { viewModel.approveAllVaultCandidates() },
+                onRejectCandidate = { vaultTrackId, title ->
+                    viewModel.rejectVaultCandidate(vaultTrackId, title)
+                },
+                onPinManualLink = { vaultTrackId, vaultTitle, localTrack ->
+                    viewModel.pinVaultManualLink(vaultTrackId, vaultTitle, localTrack)
+                },
+                onClearManualPin = { vaultTrackId, title ->
+                    viewModel.clearVaultManualPin(vaultTrackId, title)
+                },
+                onDismiss = { showVaultReviewSheet = false }
             )
         }
 

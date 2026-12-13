@@ -6,6 +6,8 @@ import com.example.audio.UsbDacAudioController
 import com.example.data.local.PureBitDatabase
 import com.example.data.prefs.PureBitPreferences
 import com.example.data.repo.PureBitRepository
+import com.example.data.vault.VaultReconciliationEngine
+import com.example.data.vault.VaultRepository
 import com.example.diagnostics.CrashReportManager
 import com.example.download.DownloadManagerController
 import com.example.source.DirectUrlImporter
@@ -27,6 +29,10 @@ class PureBitApplication : Application() {
     lateinit var preferences: PureBitPreferences
         private set
     lateinit var repository: PureBitRepository
+        private set
+    lateinit var vaultRepository: VaultRepository
+        private set
+    lateinit var vaultReconciliationEngine: VaultReconciliationEngine
         private set
     lateinit var okHttpClient: OkHttpClient
         private set
@@ -51,9 +57,12 @@ class PureBitApplication : Application() {
         database = PureBitDatabase.getInstance(this)
         preferences = PureBitPreferences(this)
         repository = PureBitRepository(database, preferences)
+        vaultRepository = VaultRepository(this)
+        vaultReconciliationEngine = VaultReconciliationEngine(vaultRepository, repository)
 
-        // Preload WebDAV auth header cache asynchronously for synchronous OkHttp interceptor access
+        // Preload WebDAV auth header cache and verify Vault bridge links asynchronously
         appScope.launch { preferences.preloadAuthCache() }
+        appScope.launch { vaultReconciliationEngine.reconcileAll(triggerReason = "startup") }
 
         okHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
