@@ -1,5 +1,6 @@
 package com.example.audio
 
+import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -7,6 +8,7 @@ import androidx.media3.common.DataReader
 import androidx.media3.common.Format
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.extractor.ChunkIndex
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorInput
@@ -17,6 +19,7 @@ import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.SeekPoint
 import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.flac.FlacExtractor
+import androidx.media3.extractor.mp4.FragmentedMp4Extractor
 import com.example.diagnostics.CrashReportManager
 
 /**
@@ -25,34 +28,94 @@ import com.example.diagnostics.CrashReportManager
  * 1. Enables constant-bitrate seeking + always-enabled fallback on DefaultExtractorsFactory,
  *    making MP3 files lacking Xing/Info/VBRI headers (CBR & headerless VBR), ADTS AAC, and AMR
  *    immediately seekable to any timestamp.
- * 2. Wraps Media3's FlacExtractor in [ResilientSeekableFlacExtractor] so FLAC files whose
+ * 2. Wraps Media3's [FragmentedMp4Extractor] in [ResilientFragmentedMp4Extractor] so fragmented
+ *    `.m4a`/`.mp4` files (DASH / streaming / Apple Music downloads) missing a `sidx` atom are
+ *    indexed via [Mp4FragmentIndexer] into a frame-accurate [androidx.media3.extractor.ChunkIndex].
+ * 3. Wraps Media3's [FlacExtractor] in [ResilientSeekableFlacExtractor] so FLAC files whose
  *    STREAMINFO has totalSamples == 0 and no SEEKTABLE still allow smooth seeking via linear
  *    byte interpolation + FLAC's native CRC-8 frame sync resynchronization.
  */
 @OptIn(UnstableApi::class)
-class ResilientAudioExtractorsFactory : ExtractorsFactory {
+class ResilientAudioExtractorsFactory(
+    context: Context
+) : ExtractorsFactory {
+
+    private val appContext = context.applicationContext
 
     private val delegateFactory = DefaultExtractorsFactory()
         .setConstantBitrateSeekingEnabled(true)
         .setConstantBitrateSeekingAlwaysEnabled(true)
 
     override fun createExtractors(): Array<Extractor> =
-        wrapFlacExtractors(delegateFactory.createExtractors())
+        wrapExtractors(delegateFactory.createExtractors(), uri = null)
 
     override fun createExtractors(
         uri: Uri,
         responseHeaders: MutableMap<String, MutableList<String>>
-    ): Array<Extractor> = wrapFlacExtractors(delegateFactory.createExtractors(uri, responseHeaders))
+    ): Array<Extractor> = wrapExtractors(delegateFactory.createExtractors(uri, responseHeaders), uri = uri)
 
-    private fun wrapFlacExtractors(extractors: Array<Extractor>): Array<Extractor> {
+    private fun wrapExtractors(extractors: Array<Extractor>, uri: Uri?): Array<Extractor> {
         return Array(extractors.size) { index ->
-            val extractor = extractors[index]
-            if (extractor is FlacExtractor) {
-                ResilientSeekableFlacExtractor(extractor)
-            } else {
-                extractor
+            when (val extractor = extractors[index]) {
+                is FlacExtractor -> ResilientSeekableFlacExtractor(extractor)
+                is FragmentedMp4Extractor -> if (uri != null) {
+                    ResilientFragmentedMp4Extractor(appContext, uri, extractor)
+                } else {
+                    extractor
+                }
+                else -> extractor
             }
         }
+    }
+}
+
+/**
+ * Delegates to Media3's [FragmentedMp4Extractor]. When a fragmented `.m4a`/`.mp4` file lacks
+ * a `sidx` box and [FragmentedMp4Extractor] emits [SeekMap.Unseekable], this wrapper scans
+ * the local file's `moof` headers via [Mp4FragmentIndexer] (~3-8ms) and substitutes an exact
+ * [androidx.media3.extractor.ChunkIndex] aligned to `moof` byte boundaries.
+ */
+@OptIn(UnstableApi::class)
+private class ResilientFragmentedMp4Extractor(
+    private val appContext: Context,
+    private val uri: Uri,
+    private val delegate: FragmentedMp4Extractor
+) : Extractor {
+
+    override fun sniff(input: ExtractorInput): Boolean = delegate.sniff(input)
+
+    override fun init(output: ExtractorOutput) {
+        val interceptingOutput = object : ExtractorOutput {
+            override fun track(id: Int, type: Int): TrackOutput = output.track(id, type)
+
+            override fun endTracks() = output.endTracks()
+
+            override fun seekMap(seekMap: SeekMap) {
+                val isSingleChunkStub = seekMap is ChunkIndex && seekMap.length <= 1
+                if (seekMap.isSeekable && !isSingleChunkStub) {
+                    output.seekMap(seekMap)
+                    return
+                }
+                val rebuiltIndex = Mp4FragmentIndexer.buildChunkIndex(appContext, uri)
+                if (rebuiltIndex != null) {
+                    output.seekMap(rebuiltIndex)
+                } else {
+                    output.seekMap(seekMap)
+                }
+            }
+        }
+        delegate.init(interceptingOutput)
+    }
+
+    override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int =
+        delegate.read(input, seekPosition)
+
+    override fun seek(position: Long, timeUs: Long) {
+        delegate.seek(position, timeUs)
+    }
+
+    override fun release() {
+        delegate.release()
     }
 }
 
