@@ -42,6 +42,7 @@ import com.example.data.vault.VaultTrackEntity
 import com.example.diagnostics.CrashReport
 import com.example.diagnostics.CrashReportManager
 import com.example.diagnostics.CrashReportSummary
+import com.example.lyrics.LyricsDocument
 import com.example.source.ScanProgress
 import com.example.source.WebDavItem
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +55,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -106,6 +109,16 @@ data class VaultTrackManageState(
     val openDirectlyToRemoveConfirm: Boolean = false
 )
 
+data class LyricsUiState(
+    val trackId: String? = null,
+    val isLoading: Boolean = false,
+    val document: LyricsDocument? = null,
+    val hasAttachedLyrics: Boolean = false
+) {
+    val hasLyrics: Boolean
+        get() = document != null && document.lines.isNotEmpty()
+}
+
 sealed interface PendingFavoriteRemoval {
     val title: String
     val artist: String
@@ -149,6 +162,7 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
     private val webDavClient = app.webDavClient
     private val directUrlImporter = app.directUrlImporter
     private val downloadController = app.downloadManagerController
+    private val offlineLyricsRepository = app.offlineLyricsRepository
 
     val settings: StateFlow<AudioEngineSettings> = repository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AudioEngineSettings())
@@ -230,6 +244,9 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
 
     private var pendingDriveAction: PendingDriveAction? = null
 
+    private val _lyricsState = MutableStateFlow(LyricsUiState())
+    val lyricsState: StateFlow<LyricsUiState> = _lyricsState.asStateFlow()
+
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
 
@@ -273,6 +290,18 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
             downloads.collectLatest {
                 refreshOfflineStorageFootprint()
             }
+        }
+
+        // Automatically resolve 100% offline lyrics whenever the active track or its offline cache changes
+        viewModelScope.launch {
+            playbackState
+                .map { it.currentTrack }
+                .distinctUntilChangedBy { item ->
+                    item?.let { Triple(it.track.id, it.track.streamUri, it.download?.localFilePath) }
+                }
+                .collectLatest { currentTrack ->
+                    loadLyricsForTrackInternal(currentTrack, forceRefresh = false)
+                }
         }
     }
 
@@ -1435,5 +1464,77 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
         }
         _snackbarEvents.tryEmit(message)
     }
+
+    // -------------------------------------------------------------------------
+    // 100% Offline Lyrics Engine (Phase 1)
+    // -------------------------------------------------------------------------
+
+    private suspend fun loadLyricsForTrackInternal(
+        trackWithDownload: TrackWithDownload?,
+        forceRefresh: Boolean
+    ) {
+        if (trackWithDownload == null) {
+            _lyricsState.value = LyricsUiState()
+            return
+        }
+        val trackId = trackWithDownload.track.id
+        _lyricsState.update { prev ->
+            if (prev.trackId == trackId && !forceRefresh) {
+                prev.copy(isLoading = true)
+            } else {
+                LyricsUiState(trackId = trackId, isLoading = true)
+            }
+        }
+        val resolved = offlineLyricsRepository.resolveLyrics(
+            trackWithDownload = trackWithDownload,
+            forceRefresh = forceRefresh
+        )
+        _lyricsState.value = LyricsUiState(
+            trackId = trackId,
+            isLoading = false,
+            document = resolved.document,
+            hasAttachedLyrics = resolved.hasAttachedLyrics
+        )
+    }
+
+    fun reloadLyricsForCurrentTrack() {
+        val current = playbackState.value.currentTrack ?: return
+        viewModelScope.launch {
+            loadLyricsForTrackInternal(current, forceRefresh = true)
+        }
+    }
+
+    fun attachLyricsForTrack(track: TrackEntity, uri: Uri) {
+        viewModelScope.launch {
+            offlineLyricsRepository.attachLyricsFromUri(track, uri)
+                .onSuccess { doc ->
+                    if (playbackState.value.currentTrack?.track?.id == track.id) {
+                        _lyricsState.value = LyricsUiState(
+                            trackId = track.id,
+                            isLoading = false,
+                            document = doc,
+                            hasAttachedLyrics = true
+                        )
+                    }
+                    _snackbarEvents.tryEmit("Attached ${doc.syncMode.badgeLabel} lyrics for '${track.title}'")
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not attach lyrics file")
+                }
+        }
+    }
+
+    fun clearAttachedLyricsForTrack(track: TrackEntity) {
+        viewModelScope.launch {
+            val removed = offlineLyricsRepository.clearAttachedLyrics(track)
+            if (playbackState.value.currentTrack?.track?.id == track.id) {
+                loadLyricsForTrackInternal(playbackState.value.currentTrack, forceRefresh = true)
+            }
+            if (removed) {
+                _snackbarEvents.tryEmit("Cleared attached lyrics for '${track.title}'")
+            }
+        }
+    }
 }
+
 

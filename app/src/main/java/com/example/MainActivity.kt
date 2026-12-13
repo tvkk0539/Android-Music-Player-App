@@ -149,6 +149,7 @@ fun PureBitAppShell(
     val vaultTrackManageState by viewModel.vaultTrackManageState.collectAsStateWithLifecycle()
     val pendingFavoriteRemoval by viewModel.pendingFavoriteRemoval.collectAsStateWithLifecycle()
     val googleDriveUi by viewModel.googleDriveUi.collectAsStateWithLifecycle()
+    val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
     val pendingCrashReport by viewModel.pendingCrashReport.collectAsStateWithLifecycle()
     val crashReports by viewModel.crashReports.collectAsStateWithLifecycle()
 
@@ -162,6 +163,7 @@ fun PureBitAppShell(
     var showVaultReviewSheet by remember { mutableStateOf(false) }
     var inspectedCrashReport by remember { mutableStateOf<CrashReport?>(null) }
     var nowPlayingTrackForLibraryPlaylist by remember { mutableStateOf<TrackEntity?>(null) }
+    var trackForLyricsAttachment by remember { mutableStateOf<TrackEntity?>(null) }
 
     val activeDownloadCount = remember(downloads) {
         downloads.count {
@@ -219,6 +221,17 @@ fun PureBitAppShell(
     }
     val launchVaultRestore = {
         importVaultLauncher.launch(arrayOf("*/*"))
+    }
+
+    // Zero-permission SAF Lyrics Picker (.ttml / .xml / .lrc / .txt)
+    val attachLyricsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { lyricsUri ->
+        val targetTrack = trackForLyricsAttachment ?: playback.currentTrack?.track
+        trackForLyricsAttachment = null
+        if (lyricsUri != null && targetTrack != null) {
+            viewModel.attachLyricsForTrack(targetTrack, lyricsUri)
+        }
     }
 
     // Native Google Drive OAuth2 Consent Launcher (least-privilege drive.file scope)
@@ -473,6 +486,7 @@ fun PureBitAppShell(
             FullNowPlayingOverlay(
                 playback = playback,
                 signalPath = signalPath,
+                lyricsState = lyricsState,
                 isInVault = isInVault,
                 isActiveFavorite = isActiveFavorite,
                 onCollapse = { showNowPlaying = false },
@@ -511,6 +525,15 @@ fun PureBitAppShell(
                 },
                 onDownloadClick = {
                     activeTrackEntity?.let { viewModel.enqueueDownload(it) }
+                },
+                onAttachLyrics = {
+                    if (activeTrackEntity != null) {
+                        trackForLyricsAttachment = activeTrackEntity
+                        attachLyricsLauncher.launch(arrayOf("*/*"))
+                    }
+                },
+                onClearAttachedLyrics = {
+                    activeTrackEntity?.let { viewModel.clearAttachedLyricsForTrack(it) }
                 },
                 onOpenSignalPath = { showSignalPathSheet = true },
                 onOpenQueue = { showQueueSheet = true },

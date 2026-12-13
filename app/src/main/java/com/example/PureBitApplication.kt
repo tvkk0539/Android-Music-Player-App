@@ -13,6 +13,7 @@ import com.example.data.vault.VaultReconciliationEngine
 import com.example.data.vault.VaultRepository
 import com.example.diagnostics.CrashReportManager
 import com.example.download.DownloadManagerController
+import com.example.lyrics.OfflineLyricsRepository
 import com.example.source.DirectUrlImporter
 import com.example.source.LocalFolderScanner
 import com.example.source.WebDavClient
@@ -56,6 +57,8 @@ class PureBitApplication : Application() {
     lateinit var googleDriveAuthManager: GoogleDriveAuthManager
         private set
     lateinit var googleDriveVaultClient: GoogleDriveVaultClient
+        private set
+    lateinit var offlineLyricsRepository: OfflineLyricsRepository
         private set
 
     override fun onCreate() {
@@ -101,6 +104,7 @@ class PureBitApplication : Application() {
         downloadManagerController = DownloadManagerController(this, repository)
         googleDriveAuthManager = GoogleDriveAuthManager(this, okHttpClient)
         googleDriveVaultClient = GoogleDriveVaultClient(okHttpClient)
+        offlineLyricsRepository = OfflineLyricsRepository(this, repository)
 
         // Attach lock-free live audio engine snapshot to crash & diagnostic reports
         CrashReportManager.registerLiveContextProvider {

@@ -1,11 +1,19 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,12 +38,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.BookmarkAdded
+import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
@@ -46,6 +58,7 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,6 +71,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -78,6 +92,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
@@ -88,9 +103,12 @@ import com.example.audio.SignalPathState
 import com.example.data.local.PlaylistWithCount
 import com.example.data.local.TrackEntity
 import com.example.data.local.TrackOrigin
+import com.example.ui.LyricsUiState
 import com.example.ui.components.AlbumArtwork
 import com.example.ui.components.AudioSpecBadge
+import com.example.ui.components.LyricsViewportStyle
 import com.example.ui.components.SignalPathPill
+import com.example.ui.components.SyncedLyricsViewport
 import com.example.ui.components.formatDuration
 import com.example.ui.theme.LocalPureBitColors
 import com.example.ui.theme.MonoSpecStyle
@@ -202,6 +220,7 @@ fun MiniPlayerBar(
 fun FullNowPlayingOverlay(
     playback: PlaybackUiState,
     signalPath: SignalPathState,
+    lyricsState: LyricsUiState,
     isInVault: Boolean,
     isActiveFavorite: Boolean,
     onCollapse: () -> Unit,
@@ -217,12 +236,13 @@ fun FullNowPlayingOverlay(
     onToggleFavorite: () -> Unit,
     onAddToLibraryPlaylist: () -> Unit,
     onDownloadClick: () -> Unit,
+    onAttachLyrics: () -> Unit,
+    onClearAttachedLyrics: () -> Unit,
+    onExpandFullScreenLyrics: (() -> Unit)? = null,
     onOpenSignalPath: () -> Unit,
     onOpenQueue: () -> Unit,
     onDismissError: () -> Unit
 ) {
-    BackHandler(onBack = onCollapse)
-
     val current = playback.currentTrack ?: return
     val track = current.track
     val ext = LocalPureBitColors.current
@@ -230,6 +250,17 @@ fun FullNowPlayingOverlay(
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     var moreMenuExpanded by remember { mutableStateOf(false) }
+    var showInlineLyrics by remember { mutableStateOf(false) }
+    var isInlineExpanded by remember { mutableStateOf(false) }
+
+    BackHandler {
+        when {
+            isInlineExpanded -> isInlineExpanded = false
+            showInlineLyrics -> showInlineLyrics = false
+            else -> onCollapse()
+        }
+    }
+
     LaunchedEffect(track.id) {
         isScrubbing = false
         moreMenuExpanded = false
@@ -300,32 +331,72 @@ fun FullNowPlayingOverlay(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Framed Editorial Album Artwork
-            AlbumArtwork(
-                artworkPath = track.artworkPath,
+            // Framed Editorial Album Artwork <-> Stage 1 Inline Live Lyrics Card
+            val inlineHeight by animateDpAsState(
+                targetValue = if (showInlineLyrics && isInlineExpanded) 430.dp else 320.dp,
+                animationSpec = tween(durationMillis = 260),
+                label = "inline_lyrics_height"
+            )
+            AnimatedContent(
+                targetState = showInlineLyrics,
+                transitionSpec = {
+                    (fadeIn(tween(240)) + scaleIn(initialScale = 0.97f, animationSpec = tween(240)))
+                        .togetherWith(fadeOut(tween(180)))
+                },
+                label = "artwork_lyrics_switcher",
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 340.dp)
-                    .aspectRatio(1f),
-                cornerRadius = 12.dp
-            )
+                    .widthIn(max = 360.dp)
+            ) { lyricsOpen ->
+                if (!lyricsOpen) {
+                    AlbumArtwork(
+                        artworkPath = track.artworkPath,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 340.dp)
+                            .aspectRatio(1f),
+                        cornerRadius = 12.dp
+                    )
+                } else {
+                    InlineLyricsCard(
+                        lyricsState = lyricsState,
+                        playback = playback,
+                        isExpandedHeight = isInlineExpanded,
+                        onSeekTo = onSeekTo,
+                        onAttachLyrics = onAttachLyrics,
+                        onExpandClick = {
+                            if (onExpandFullScreenLyrics != null) {
+                                onExpandFullScreenLyrics()
+                            } else {
+                                isInlineExpanded = !isInlineExpanded
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(inlineHeight)
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Dedicated Action & Passive Status Badge Row (Left = Stream/Offline slot, Right = Vault + Fav badges + 3-dot menu)
-            Row(
+            // Dedicated Action & Passive Status Row:
+            // Left = Cloud Download / Offline slot | Center = Lyrics Pill | Right = Vault + Fav badges + 3-dot Menu
+            val showLeftCloudSlot = track.sourceType == TrackOrigin.CLOUD
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .heightIn(min = 48.dp)
             ) {
-                // Left Slot: Cloud stream Download action / Offline Ready badge (reserved for future stream utilities on local tracks)
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (track.sourceType == TrackOrigin.CLOUD) {
+                val useCompactVaultBadge = showLeftCloudSlot && maxWidth < 360.dp
+
+                // Left Slot: Cloud Download action / Offline Ready badge
+                if (showLeftCloudSlot) {
+                    Row(
+                        modifier = Modifier.align(Alignment.CenterStart),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         if (current.isOfflineReady || playback.playingFromOfflineCache) {
                             Surface(
                                 color = ext.verifiedEmeraldContainer,
@@ -334,20 +405,21 @@ fun FullNowPlayingOverlay(
                                 modifier = Modifier.testTag("now_playing_offline_badge")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.DownloadDone,
                                         contentDescription = null,
                                         tint = ext.verifiedEmerald,
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(13.dp)
                                     )
                                     Text(
                                         text = "OFFLINE",
                                         style = MonoSpecStyle,
-                                        color = ext.verifiedEmerald
+                                        color = ext.verifiedEmerald,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -362,20 +434,21 @@ fun FullNowPlayingOverlay(
                                     .testTag("now_playing_download_btn")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.DownloadForOffline,
                                         contentDescription = stringResource(R.string.cd_download),
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
                                     Text(
-                                        text = "Download",
+                                        text = "Save",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -383,34 +456,118 @@ fun FullNowPlayingOverlay(
                     }
                 }
 
+                // Center Slot: Always-Centered Offline Lyrics Toggle Pill
+                Surface(
+                    onClick = {
+                        showInlineLyrics = !showInlineLyrics
+                        if (!showInlineLyrics) isInlineExpanded = false
+                    },
+                    color = if (showInlineLyrics) ext.hiResGoldContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = when {
+                            showInlineLyrics -> ext.hiResGold.copy(alpha = 0.78f)
+                            lyricsState.hasLyrics -> ext.hiResGold.copy(alpha = 0.38f)
+                            else -> ext.hairlineBorder
+                        }
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .heightIn(min = 36.dp)
+                        .testTag("now_playing_lyrics_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (showInlineLyrics) Icons.Filled.Lyrics else Icons.Outlined.Lyrics,
+                            contentDescription = stringResource(R.string.cd_lyrics),
+                            tint = if (showInlineLyrics || lyricsState.hasLyrics) {
+                                ext.hiResGold
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Lyrics",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (showInlineLyrics) {
+                                ext.hiResGold
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1
+                        )
+                        if (lyricsState.isLoading) {
+                            CircularProgressIndicator(
+                                strokeWidth = 1.5.dp,
+                                color = ext.hiResGold,
+                                modifier = Modifier.size(10.dp)
+                            )
+                        } else if (lyricsState.hasLyrics) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(ext.hiResGold)
+                            )
+                        }
+                    }
+                }
+
                 // Right Slot: Read-only Vault & Favorite status badges + Single 3-dot Track Options menu
                 Row(
+                    modifier = Modifier.align(Alignment.CenterEnd),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     if (isInVault) {
-                        Surface(
-                            color = ext.hiResGoldContainer,
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, ext.hiResGold.copy(alpha = 0.55f)),
-                            modifier = Modifier.testTag("now_playing_vault_badge")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        if (useCompactVaultBadge) {
+                            Surface(
+                                color = ext.hiResGoldContainer,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, ext.hiResGold.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .testTag("now_playing_vault_badge")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.BookmarkAdded,
-                                    contentDescription = stringResource(R.string.cd_in_vault),
-                                    tint = ext.hiResGold,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = "VAULT",
-                                    style = MonoSpecStyle,
-                                    color = ext.hiResGold
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.BookmarkAdded,
+                                        contentDescription = stringResource(R.string.cd_in_vault),
+                                        tint = ext.hiResGold,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            Surface(
+                                color = ext.hiResGoldContainer,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, ext.hiResGold.copy(alpha = 0.55f)),
+                                modifier = Modifier.testTag("now_playing_vault_badge")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.BookmarkAdded,
+                                        contentDescription = stringResource(R.string.cd_in_vault),
+                                        tint = ext.hiResGold,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "VAULT",
+                                        style = MonoSpecStyle,
+                                        color = ext.hiResGold
+                                    )
+                                }
                             }
                         }
                     }
@@ -549,6 +706,50 @@ fun FullNowPlayingOverlay(
                                     onClick = {
                                         moreMenuExpanded = false
                                         onAddToLibraryPlaylist()
+                                    }
+                                )
+                            }
+
+                            HorizontalDivider(color = ext.hairlineBorder)
+
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        stringResource(
+                                            if (lyricsState.hasAttachedLyrics) {
+                                                R.string.lyrics_replace_action
+                                            } else {
+                                                R.string.lyrics_attach_action
+                                            }
+                                        )
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.AttachFile,
+                                        contentDescription = null,
+                                        tint = ext.hiResGold
+                                    )
+                                },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onAttachLyrics()
+                                }
+                            )
+
+                            if (lyricsState.hasAttachedLyrics) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.lyrics_clear_action)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        onClearAttachedLyrics()
                                     }
                                 )
                             }
@@ -788,6 +989,222 @@ fun FullNowPlayingOverlay(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun InlineLyricsCard(
+    lyricsState: LyricsUiState,
+    playback: PlaybackUiState,
+    isExpandedHeight: Boolean,
+    onSeekTo: (Long) -> Unit,
+    onAttachLyrics: () -> Unit,
+    onExpandClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalPureBitColors.current
+    val document = lyricsState.document
+
+    Surface(
+        modifier = modifier.testTag("inline_lyrics_card"),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (lyricsState.hasLyrics) {
+                ext.hiResGold.copy(alpha = 0.35f)
+            } else {
+                ext.hairlineBorder
+            }
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.96f)
+                        )
+                    )
+                )
+        ) {
+            when {
+                lyricsState.isLoading -> {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = ext.hiResGold,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Text(
+                            text = "Reading offline lyrics...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                document != null && document.lines.isNotEmpty() -> {
+                    SyncedLyricsViewport(
+                        document = document,
+                        playback = playback,
+                        style = LyricsViewportStyle.INLINE,
+                        onSeekTo = onSeekTo,
+                        topContentPadding = 52.dp,
+                        bottomContentPadding = 40.dp,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                else -> {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 24.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, ext.hairlineBorder),
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Lyrics,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "No Offline Lyrics Found",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Place a matching .ttml or .lrc file beside this track, embed lyrics tags, or attach one manually.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        OutlinedButton(
+                            onClick = onAttachLyrics,
+                            border = BorderStroke(1.dp, ext.hiResGold.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .heightIn(min = 42.dp)
+                                .testTag("inline_lyrics_attach_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AttachFile,
+                                contentDescription = null,
+                                tint = ext.hiResGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Attach .ttml / .lrc File",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = ext.hiResGold
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Floating Top Bar inside Inline Card: Left = Sync Mode Badge | Right = Expand Button
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (document != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.82f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (document.isSyllableSynced) {
+                                ext.hiResGold.copy(alpha = 0.55f)
+                            } else {
+                                ext.hairlineBorder
+                            }
+                        ),
+                        modifier = Modifier.testTag("inline_lyrics_mode_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = document.syncMode.badgeLabel,
+                                style = MonoSpecStyle,
+                                color = if (document.isSyllableSynced) ext.hiResGold else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "· ${document.sourceType.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, ext.hairlineBorder)
+                    ) {
+                        Text(
+                            text = "OFFLINE LYRICS",
+                            style = MonoSpecStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                if (document != null && document.lines.isNotEmpty()) {
+                    Surface(
+                        onClick = onExpandClick,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.82f),
+                        border = BorderStroke(1.dp, ext.hairlineBorder),
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("inline_lyrics_expand_btn")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isExpandedHeight) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
+                                contentDescription = stringResource(
+                                    if (isExpandedHeight) R.string.cd_collapse_lyrics else R.string.cd_expand_lyrics
+                                ),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

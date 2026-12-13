@@ -53,4 +53,12 @@
     <string name="vault_add_action">Save to My Vault</string>
     <string name="vault_manage_action">Manage in My Vault</string>
     <string name="vault_remove_action">Remove from My Vault</string>
+
+    <!-- Offline Lyrics -->
+    <string name="cd_lyrics">Toggle offline lyrics</string>
+    <string name="cd_expand_lyrics">Expand lyrics view</string>
+    <string name="cd_collapse_lyrics">Collapse expanded lyrics</string>
+    <string name="lyrics_attach_action">Attach .ttml / .lrc Lyrics</string>
+    <string name="lyrics_replace_action">Replace Attached Lyrics</string>
+    <string name="lyrics_clear_action">Clear Attached Lyrics</string>
 </resources>
