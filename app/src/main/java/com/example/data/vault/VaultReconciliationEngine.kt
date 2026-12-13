@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -62,6 +63,33 @@ data class ReconciliationRunResult(
     val reviewNeededCount: Int,
     val unmatchedCount: Int,
     val durationMs: Long
+) {
+    val needsAttentionCount: Int get() = reviewNeededCount + unmatchedCount
+}
+
+data class VaultResolvedAlbum(
+    val album: String,
+    val artist: String,
+    val artworkPath: String?,
+    val trackCount: Int,
+    val playableCount: Int,
+    val missingCount: Int,
+    val reviewCount: Int,
+    val maxBitDepth: Int,
+    val maxSampleRateHz: Int,
+    val isHiRes: Boolean,
+    val isLossless: Boolean,
+    val codec: String,
+    val tracks: List<VaultResolvedTrack>
+)
+
+data class VaultResolvedArtist(
+    val artist: String,
+    val artworkPath: String?,
+    val trackCount: Int,
+    val playableCount: Int,
+    val albumCount: Int,
+    val tracks: List<VaultResolvedTrack>
 )
 
 /**
@@ -137,6 +165,83 @@ class VaultReconciliationEngine(
             lastDurationMs = lastDur
         )
     }
+
+    val resolvedVaultAlbumsFlow: Flow<List<VaultResolvedAlbum>> = resolvedVaultTracksFlow.map { items ->
+        items
+            .groupBy { it.vaultTrack.album.ifBlank { "Single / Unknown Album" } }
+            .map { (albumName, group) ->
+                val ordered = group.sortedWith(
+                    compareBy<VaultResolvedTrack> { it.vaultTrack.discNumber }
+                        .thenBy { it.vaultTrack.trackNumber }
+                        .thenBy { it.vaultTrack.title.lowercase() }
+                )
+                val first = ordered.first().vaultTrack
+                val playable = ordered.count { it.isPlayable }
+                val review = ordered.count { it.effectiveStatus == VaultMatchStatus.REVIEW_NEEDED }
+                val missing = ordered.size - playable - review
+                VaultResolvedAlbum(
+                    album = albumName,
+                    artist = first.albumArtist.ifBlank { first.artist },
+                    artworkPath = ordered.firstNotNullOfOrNull { it.matchedTrack?.track?.artworkPath },
+                    trackCount = ordered.size,
+                    playableCount = playable,
+                    missingCount = missing,
+                    reviewCount = review,
+                    maxBitDepth = ordered.maxOfOrNull {
+                        maxOf(it.vaultTrack.bitDepth, it.matchedTrack?.track?.bitDepth ?: 0)
+                    } ?: 0,
+                    maxSampleRateHz = ordered.maxOfOrNull {
+                        maxOf(it.vaultTrack.sampleRateHz, it.matchedTrack?.track?.sampleRateHz ?: 0)
+                    } ?: 0,
+                    isHiRes = ordered.any { it.vaultTrack.isHiRes || it.matchedTrack?.track?.isHiRes == true },
+                    isLossless = ordered.any { it.vaultTrack.isLossless || it.matchedTrack?.track?.isLossless == true },
+                    codec = ordered.firstNotNullOfOrNull { it.matchedTrack?.track?.codec } ?: first.codec,
+                    tracks = ordered
+                )
+            }
+            .sortedBy { it.album.lowercase() }
+    }
+
+    val resolvedVaultArtistsFlow: Flow<List<VaultResolvedArtist>> = resolvedVaultTracksFlow.map { items ->
+        items
+            .groupBy { it.vaultTrack.artist.ifBlank { "Unknown Artist" } }
+            .map { (artistName, group) ->
+                val ordered = group.sortedWith(
+                    compareBy<VaultResolvedTrack> { it.vaultTrack.album.lowercase() }
+                        .thenBy { it.vaultTrack.discNumber }
+                        .thenBy { it.vaultTrack.trackNumber }
+                        .thenBy { it.vaultTrack.title.lowercase() }
+                )
+                VaultResolvedArtist(
+                    artist = artistName,
+                    artworkPath = ordered.firstNotNullOfOrNull { it.matchedTrack?.track?.artworkPath },
+                    trackCount = ordered.size,
+                    playableCount = ordered.count { it.isPlayable },
+                    albumCount = ordered.map { it.vaultTrack.album }.distinct().size,
+                    tracks = ordered
+                )
+            }
+            .sortedBy { it.artist.lowercase() }
+    }
+
+    /**
+     * Resolves a curated Vault Playlist's tracks (in exact saved order) against live device files.
+     */
+    fun observeResolvedVaultPlaylistTracks(playlistId: String): Flow<List<VaultResolvedTrack>> =
+        combine(
+            vaultRepository.observeVaultPlaylistTracks(playlistId),
+            resolvedVaultTracksFlow
+        ) { playlistVaultTracks, allResolved ->
+            val resolvedById = allResolved.associateBy { it.vaultTrack.vaultId }
+            playlistVaultTracks.map { vt ->
+                resolvedById[vt.vaultId] ?: VaultResolvedTrack(
+                    vaultTrack = vt,
+                    link = null,
+                    matchedTrack = null,
+                    candidateTrack = null
+                )
+            }
+        }
 
     /**
      * Runs full multi-tier reconciliation across all tracks in `purebit_vault.db` against

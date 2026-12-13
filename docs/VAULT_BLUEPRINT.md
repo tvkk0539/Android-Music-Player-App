@@ -1,6 +1,6 @@
 # PureBit Lifetime Vault & Google Drive Sync — Architecture Blueprint
 
-> **Status:** Phase 2 Complete · Ready for Phase 3  
+> **Status:** All 5 Phases Complete  
 > **Owner:** PureBit Architecture  
 > **Scope:** Dual-Database Lifetime Curation (`purebit_vault.db` ↔ `purebit_library.db`), Cross-DB Smart Reconciliation Engine, Vault Mode Switcher, Atomic SQLite Backup/Restore, and Native Google Drive Connect (`PureBit Vault Backups/`).
 
@@ -176,15 +176,15 @@ Each phase is built, compile-verified, and ready to test on your phone independe
   - Auto-run reconciliation after every local/WebDAV scan and Vault addition.
   - Add **Review & Link** sheet to approve uncertain candidates or manually pick a local track for any `MISSING` Vault track.
 
-- [ ] **Phase 3 — Peaceful "Vault Mode" Switcher & Seamless Cross-DB Playback**
+- [x] **Phase 3 — Peaceful "Vault Mode" Switcher & Seamless Cross-DB Playback** *(Completed)*
   - Persist workspace mode (`ALL_LIBRARY` vs. `VAULT_ONLY`) in DataStore preferences.
   - Add crisp top-bar segmented switcher in `LibraryScreen` (**All Library** ↔ **My Vault**).
   - In Vault Mode: display exclusively Vault Songs, Vault Albums, Vault Artists, and Vault Playlists; show unmatched tracks dimmed with **`MISSING`** badge; play matched tracks/albums/playlists seamlessly by resolving live `TrackWithDownload` from `purebit_library.db`.
 
-- [ ] **Phase 4 — Atomic SQLite Backup & Universal Export/Import (SAF + Drive App)**
+- [x] **Phase 4 — Atomic SQLite Backup & Universal Export/Import (SAF + Drive App)** *(Completed)*
   - Implement `VaultBackupManager.kt` (`wal_checkpoint(TRUNCATE)`, `integrity_check`, atomic swap with `.pre_restore.bak` rollback, automatic post-restore reconciliation).
   - Add **Lifetime Vault Backup & Restore** card in **Audio (Settings)** & **Sources** with 1-tap **Export Vault File** (saves `purebit_vault.db` directly to Google Drive app / Local / SD card) and **Restore Vault File**.
 
-- [ ] **Phase 5 — Native Google Drive Connect (`PureBit Vault Backups/`)**
+- [x] **Phase 5 — Native Google Drive Connect (`PureBit Vault Backups/`)** *(Completed)*
   - Add `GoogleDriveAuthManager.kt` + `GoogleDriveVaultClient.kt` (OkHttp Drive REST v3, `drive.file` scope, visible `PureBit Vault Backups/` folder, versioned snapshots list, 1-tap Cloud Backup & Cloud Restore).
   - Add **Google Drive Connect** UI in **Sources** and **Audio (Settings)** + clear step-by-step SHA-1 setup guide in `/docs/GOOGLE_DRIVE_SETUP.md` for GitHub Actions release APKs.

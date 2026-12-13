@@ -134,6 +134,9 @@ interface VaultPlaylistDao {
 
     @Query("DELETE FROM vault_playlists WHERE id = :playlistId")
     suspend fun deletePlaylist(playlistId: String)
+
+    @Query("UPDATE vault_playlists SET updated_at = :timestamp WHERE id = :playlistId")
+    suspend fun touchPlaylist(playlistId: String, timestamp: Long = System.currentTimeMillis())
 }
 
 @Dao

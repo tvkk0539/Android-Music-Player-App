@@ -16,6 +16,7 @@ import com.example.data.local.TrackWithDownload
 import com.example.data.local.VaultTrackLinkEntity
 import com.example.data.prefs.AudioEngineSettings
 import com.example.data.prefs.BufferProfile
+import com.example.data.prefs.LibraryWorkspaceMode
 import com.example.data.prefs.PureBitPreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -288,4 +289,11 @@ class PureBitRepository(
     suspend fun setFloatPcmEnabled(enabled: Boolean) = preferences.setFloatPcmEnabled(enabled)
     suspend fun setWifiOnlyDownloads(enabled: Boolean) = preferences.setWifiOnlyDownloads(enabled)
     suspend fun setBufferProfile(profile: BufferProfile) = preferences.setBufferProfile(profile)
+    suspend fun setWorkspaceMode(mode: LibraryWorkspaceMode) = preferences.setWorkspaceMode(mode)
+    suspend fun recordVaultBackup(timestampMs: Long, label: String) =
+        preferences.recordVaultBackup(timestampMs, label)
+    suspend fun saveGoogleDriveAccount(email: String, displayName: String) =
+        preferences.saveGoogleDriveAccount(email, displayName)
+    suspend fun clearGoogleDriveAccount() =
+        preferences.clearGoogleDriveAccount()
 }

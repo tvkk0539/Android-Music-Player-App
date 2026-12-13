@@ -3,6 +3,8 @@ package com.example.ui
 import android.Manifest
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -13,6 +15,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.PureBitApplication
 import com.example.audio.PlaybackUiState
 import com.example.audio.SignalPathState
+import com.example.cloud.DriveAuthOutcome
+import com.example.cloud.DriveUnauthorizedException
+import com.example.cloud.DriveVaultSnapshot
 import com.example.data.local.AlbumSummary
 import com.example.data.local.ArtistSummary
 import com.example.data.local.DownloadWithTrack
@@ -23,10 +28,17 @@ import com.example.data.local.TrackEntity
 import com.example.data.local.TrackWithDownload
 import com.example.data.prefs.AudioEngineSettings
 import com.example.data.prefs.BufferProfile
+import com.example.data.prefs.LibraryWorkspaceMode
+import com.example.data.vault.StagedVaultBackup
+import com.example.data.vault.VaultPlaylistWithCount
 import com.example.data.vault.VaultReconciliationSummary
 import com.example.data.vault.VaultRepository
+import com.example.data.vault.VaultResolvedAlbum
+import com.example.data.vault.VaultResolvedArtist
 import com.example.data.vault.VaultResolvedTrack
+import com.example.data.vault.VaultRestoreResult
 import com.example.data.vault.VaultStats
+import com.example.data.vault.VaultTrackEntity
 import com.example.diagnostics.CrashReport
 import com.example.diagnostics.CrashReportManager
 import com.example.diagnostics.CrashReportSummary
@@ -67,12 +79,43 @@ data class WebDavBrowserState(
     val errorMessage: String? = null
 )
 
+data class VaultBackupUiState(
+    val isBusy: Boolean = false,
+    val busyLabel: String = "",
+    val pendingRestorePreview: StagedVaultBackup? = null,
+    val lastRestoreResult: VaultRestoreResult? = null
+)
+
+data class GoogleDriveUiState(
+    val isConnected: Boolean = false,
+    val accountEmail: String = "",
+    val accountName: String = "",
+    val isBusy: Boolean = false,
+    val busyLabel: String = "",
+    val isLoadingSnapshots: Boolean = false,
+    val snapshots: List<DriveVaultSnapshot> = emptyList(),
+    val lastError: String? = null,
+    val isSha1ConfigError: Boolean = false,
+    val isSnapshotsSheetOpen: Boolean = false
+)
+
+private sealed interface PendingDriveAction {
+    data object ConnectAndList : PendingDriveAction
+    data object BackupNow : PendingDriveAction
+    data object OpenSnapshots : PendingDriveAction
+    data class RestoreSnapshot(val snapshot: DriveVaultSnapshot) : PendingDriveAction
+    data class DeleteSnapshot(val snapshot: DriveVaultSnapshot) : PendingDriveAction
+}
+
 class PureBitViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as PureBitApplication
     private val repository = app.repository
     private val vaultRepository = app.vaultRepository
     private val vaultReconciliation = app.vaultReconciliationEngine
+    private val vaultBackupManager = app.vaultBackupManager
+    private val googleDriveAuth = app.googleDriveAuthManager
+    private val googleDriveClient = app.googleDriveVaultClient
     private val playbackController = app.playbackController
     private val localScanner = app.localFolderScanner
     private val webDavClient = app.webDavClient
@@ -109,6 +152,15 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
     val resolvedVaultTracks: StateFlow<List<VaultResolvedTrack>> = vaultReconciliation.resolvedVaultTracksFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val vaultAlbums: StateFlow<List<VaultResolvedAlbum>> = vaultReconciliation.resolvedVaultAlbumsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val vaultArtists: StateFlow<List<VaultResolvedArtist>> = vaultReconciliation.resolvedVaultArtistsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val vaultPlaylists: StateFlow<List<VaultPlaylistWithCount>> = vaultRepository.vaultPlaylistsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val vaultReconciliationSummary: StateFlow<VaultReconciliationSummary> = vaultReconciliation.summaryFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), VaultReconciliationSummary())
 
@@ -133,6 +185,17 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
     private val _crashReports = MutableStateFlow<List<CrashReportSummary>>(emptyList())
     val crashReports: StateFlow<List<CrashReportSummary>> = _crashReports.asStateFlow()
 
+    private val _vaultBackupUi = MutableStateFlow(VaultBackupUiState())
+    val vaultBackupUi: StateFlow<VaultBackupUiState> = _vaultBackupUi.asStateFlow()
+
+    private val _googleDriveUi = MutableStateFlow(GoogleDriveUiState())
+    val googleDriveUi: StateFlow<GoogleDriveUiState> = _googleDriveUi.asStateFlow()
+
+    private val _driveConsentEvents = MutableSharedFlow<IntentSender>(extraBufferCapacity = 2)
+    val driveConsentEvents: SharedFlow<IntentSender> = _driveConsentEvents.asSharedFlow()
+
+    private var pendingDriveAction: PendingDriveAction? = null
+
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
 
@@ -141,6 +204,19 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
         refreshSystemHealth()
         refreshOfflineStorageFootprint()
         refreshCrashReports(checkPendingPrompt = true)
+
+        viewModelScope.launch {
+            settings.collectLatest { prefs ->
+                _googleDriveUi.update { current ->
+                    val email = prefs.googleDriveEmail
+                    current.copy(
+                        isConnected = email.isNotBlank(),
+                        accountEmail = email,
+                        accountName = prefs.googleDriveDisplayName
+                    )
+                }
+            }
+        }
 
         viewModelScope.launch {
             sources.collectLatest { list ->
@@ -681,6 +757,472 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
             vaultReconciliation.clearManualPin(vaultTrackId)
             _snackbarEvents.tryEmit("Removed manual pin for '$title' and re-matched")
         }
+    }
+
+    // Peaceful Vault Mode Switcher & Seamless Cross-DB Playback (Phase 3)
+    fun setWorkspaceMode(mode: LibraryWorkspaceMode) {
+        viewModelScope.launch {
+            repository.setWorkspaceMode(mode)
+        }
+    }
+
+    fun observeResolvedVaultPlaylistTracks(playlistId: String): Flow<List<VaultResolvedTrack>> =
+        vaultReconciliation.observeResolvedVaultPlaylistTracks(playlistId)
+
+    /**
+     * Resolves a clicked Vault track into its live local/cloud `TrackWithDownload` and starts
+     * seamless playback across all playable tracks in the active Vault list.
+     *
+     * @return true if playback started; false if the track is missing/unmatched (caller can open Link picker).
+     */
+    fun playVaultTrack(
+        target: VaultResolvedTrack,
+        contextTracks: List<VaultResolvedTrack>
+    ): Boolean {
+        val targetLive = target.matchedTrack ?: return false
+        val playableQueue = contextTracks.mapNotNull { it.matchedTrack }
+        if (playableQueue.isEmpty()) return false
+        val startIndex = playableQueue.indexOfFirst { it.track.id == targetLive.track.id }.coerceAtLeast(0)
+        playbackController.playQueue(playableQueue, startIndex)
+        return true
+    }
+
+    /**
+     * Plays all available matched tracks inside a Vault Album, Artist, or Playlist.
+     * Skips any missing tracks gracefully with a subtle notification.
+     */
+    fun playVaultCollection(tracks: List<VaultResolvedTrack>, label: String) {
+        val playable = tracks.mapNotNull { it.matchedTrack }
+        if (playable.isEmpty()) {
+            _snackbarEvents.tryEmit("No tracks from '$label' are linked on this device yet — scan a folder or link manually")
+            return
+        }
+        playbackController.playQueue(playable, 0)
+        val skipped = tracks.size - playable.size
+        if (skipped > 0) {
+            _snackbarEvents.tryEmit(
+                "Playing ${playable.size} of ${tracks.size} tracks from '$label' ($skipped missing on this device)"
+            )
+        }
+    }
+
+    fun toggleVaultTrackFavorite(vaultTrack: VaultTrackEntity) {
+        viewModelScope.launch {
+            vaultRepository.toggleVaultFavorite(vaultTrack.vaultId, vaultTrack.isFavorite)
+        }
+    }
+
+    fun removeVaultTrack(vaultTrack: VaultTrackEntity) {
+        viewModelScope.launch {
+            vaultRepository.removeVaultTrack(vaultTrack.vaultId)
+            vaultReconciliation.reconcileAll(triggerReason = "vault_track_removed")
+            _snackbarEvents.tryEmit("Removed '${vaultTrack.title}' from My Lifetime Vault")
+        }
+    }
+
+    fun createVaultPlaylist(name: String, description: String = "") {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            vaultRepository.createVaultPlaylist(name, description)
+            _snackbarEvents.tryEmit("Created Vault playlist '${name.trim()}'")
+        }
+    }
+
+    fun addVaultTrackToPlaylist(playlistId: String, playlistName: String, vaultTrack: VaultTrackEntity) {
+        viewModelScope.launch {
+            vaultRepository.addVaultTrackToPlaylist(playlistId, vaultTrack.vaultId)
+            _snackbarEvents.tryEmit("Added '${vaultTrack.title}' to Vault playlist '$playlistName'")
+        }
+    }
+
+    fun removeVaultTrackFromPlaylist(playlistId: String, vaultTrackId: String) {
+        viewModelScope.launch {
+            vaultRepository.removeVaultTrackFromPlaylist(playlistId, vaultTrackId)
+        }
+    }
+
+    fun deleteVaultPlaylist(playlistId: String, playlistName: String) {
+        viewModelScope.launch {
+            vaultRepository.deleteVaultPlaylist(playlistId)
+            _snackbarEvents.tryEmit("Deleted Vault playlist '$playlistName'")
+        }
+    }
+
+    // Atomic SQLite Vault Backup & Restore (Phase 4 — SAF / Drive App / Local)
+    fun suggestedVaultBackupFileName(): String = vaultBackupManager.suggestedBackupFileName()
+
+    fun exportVaultToDocumentUri(destinationUri: Uri) {
+        viewModelScope.launch {
+            _vaultBackupUi.update { it.copy(isBusy = true, busyLabel = "Checkpointing & verifying Vault backup...") }
+            val result = vaultBackupManager.exportToDocumentUri(destinationUri)
+            result.onSuccess { snapshot ->
+                repository.recordVaultBackup(snapshot.exportedAtMs, "SAF / Drive Export")
+                _vaultBackupUi.update { it.copy(isBusy = false, busyLabel = "") }
+                _snackbarEvents.tryEmit(
+                    "Vault exported (${snapshot.trackCount} tracks, ${snapshot.playlistCount} playlists · Integrity OK)"
+                )
+            }.onFailure { err ->
+                _vaultBackupUi.update { it.copy(isBusy = false, busyLabel = "") }
+                _snackbarEvents.tryEmit("Vault export failed: ${err.localizedMessage ?: "Unknown error"}")
+            }
+        }
+    }
+
+    fun inspectVaultBackupUri(sourceUri: Uri) {
+        viewModelScope.launch {
+            _vaultBackupUi.update { it.copy(isBusy = true, busyLabel = "Verifying SQLite integrity & Vault schema...") }
+            val result = vaultBackupManager.stageAndInspectFromUri(sourceUri)
+            result.onSuccess { staged ->
+                _vaultBackupUi.update {
+                    it.copy(
+                        isBusy = false,
+                        busyLabel = "",
+                        pendingRestorePreview = staged
+                    )
+                }
+            }.onFailure { err ->
+                _vaultBackupUi.update { it.copy(isBusy = false, busyLabel = "") }
+                _snackbarEvents.tryEmit("Invalid backup file: ${err.localizedMessage ?: "Check selected .db file"}")
+            }
+        }
+    }
+
+    fun cancelPendingVaultRestore() {
+        val current = _vaultBackupUi.value.pendingRestorePreview
+        vaultBackupManager.discardStagedBackup(current)
+        _vaultBackupUi.update { it.copy(pendingRestorePreview = null) }
+    }
+
+    fun confirmPendingVaultRestore() {
+        val staged = _vaultBackupUi.value.pendingRestorePreview ?: return
+        viewModelScope.launch {
+            _vaultBackupUi.update {
+                it.copy(
+                    isBusy = true,
+                    busyLabel = "Restoring Vault & matching scanned folders...",
+                    pendingRestorePreview = null
+                )
+            }
+            val result = vaultBackupManager.commitStagedRestore(staged)
+            result.onSuccess { restoreResult ->
+                _vaultBackupUi.update {
+                    it.copy(
+                        isBusy = false,
+                        busyLabel = "",
+                        lastRestoreResult = restoreResult
+                    )
+                }
+            }.onFailure { err ->
+                _vaultBackupUi.update { it.copy(isBusy = false, busyLabel = "") }
+                _snackbarEvents.tryEmit("Restore failed safely: ${err.localizedMessage ?: "Original Vault preserved"}")
+            }
+        }
+    }
+
+    fun dismissVaultRestoreResult() {
+        _vaultBackupUi.update { it.copy(lastRestoreResult = null) }
+    }
+
+    // Native Google Drive Connect & Versioned Cloud Vault Snapshots (Phase 5)
+    fun connectGoogleDrive() {
+        viewModelScope.launch {
+            runDriveAction(PendingDriveAction.ConnectAndList)
+        }
+    }
+
+    fun openGoogleDriveSnapshots() {
+        _googleDriveUi.update { it.copy(isSnapshotsSheetOpen = true, lastError = null) }
+        viewModelScope.launch {
+            runDriveAction(PendingDriveAction.OpenSnapshots)
+        }
+    }
+
+    fun closeGoogleDriveSnapshots() {
+        _googleDriveUi.update { it.copy(isSnapshotsSheetOpen = false) }
+    }
+
+    fun refreshGoogleDriveSnapshots() {
+        viewModelScope.launch {
+            runDriveAction(PendingDriveAction.OpenSnapshots)
+        }
+    }
+
+    fun backupVaultToGoogleDrive() {
+        viewModelScope.launch {
+            runDriveAction(PendingDriveAction.BackupNow)
+        }
+    }
+
+    fun restoreVaultFromGoogleDrive(snapshot: DriveVaultSnapshot) {
+        viewModelScope.launch {
+            runDriveAction(PendingDriveAction.RestoreSnapshot(snapshot))
+        }
+    }
+
+    fun deleteGoogleDriveSnapshot(snapshot: DriveVaultSnapshot) {
+        viewModelScope.launch {
+            runDriveAction(PendingDriveAction.DeleteSnapshot(snapshot))
+        }
+    }
+
+    fun clearGoogleDriveError() {
+        _googleDriveUi.update { it.copy(lastError = null, isSha1ConfigError = false) }
+    }
+
+    fun disconnectGoogleDrive() {
+        viewModelScope.launch {
+            pendingDriveAction = null
+            googleDriveAuth.invalidateToken()
+            googleDriveClient.clearCachedFolder()
+            repository.clearGoogleDriveAccount()
+            _googleDriveUi.value = GoogleDriveUiState()
+            _snackbarEvents.tryEmit("Disconnected Google Drive from PureBit (your cloud backups remain safe in Drive)")
+        }
+    }
+
+    fun onGoogleDriveConsentResult(resultOk: Boolean, data: Intent?) {
+        viewModelScope.launch {
+            if (!resultOk) {
+                pendingDriveAction = null
+                _googleDriveUi.update {
+                    it.copy(
+                        isBusy = false,
+                        busyLabel = "",
+                        isLoadingSnapshots = false
+                    )
+                }
+                _snackbarEvents.tryEmit("Google Drive authorization was cancelled")
+                return@launch
+            }
+            when (val outcome = googleDriveAuth.handleConsentIntentResult(data)) {
+                is DriveAuthOutcome.Authorized -> {
+                    syncDriveProfileIfNeeded(outcome.accessToken, forceRefresh = true)
+                    val action = pendingDriveAction ?: PendingDriveAction.ConnectAndList
+                    pendingDriveAction = null
+                    executeDriveActionWithToken(action, outcome.accessToken, allowTokenRetry = false)
+                }
+                is DriveAuthOutcome.NeedsConsent -> {
+                    _driveConsentEvents.tryEmit(outcome.intentSender)
+                }
+                is DriveAuthOutcome.Error -> {
+                    pendingDriveAction = null
+                    reportDriveError(outcome.message, outcome.isSha1ConfigError)
+                }
+            }
+        }
+    }
+
+    private suspend fun runDriveAction(action: PendingDriveAction) {
+        _googleDriveUi.update {
+            it.copy(
+                lastError = null,
+                isSha1ConfigError = false,
+                isBusy = action !is PendingDriveAction.OpenSnapshots,
+                busyLabel = when (action) {
+                    PendingDriveAction.ConnectAndList -> "Connecting to Google Drive..."
+                    PendingDriveAction.BackupNow -> "Authorizing Google Drive..."
+                    PendingDriveAction.OpenSnapshots -> ""
+                    is PendingDriveAction.RestoreSnapshot -> "Downloading '${action.snapshot.name}'..."
+                    is PendingDriveAction.DeleteSnapshot -> "Removing snapshot from Google Drive..."
+                },
+                isLoadingSnapshots = action is PendingDriveAction.OpenSnapshots
+            )
+        }
+
+        when (val auth = googleDriveAuth.authorize(forceFreshToken = false)) {
+            is DriveAuthOutcome.Authorized -> {
+                syncDriveProfileIfNeeded(auth.accessToken, forceRefresh = !_googleDriveUi.value.isConnected)
+                executeDriveActionWithToken(action, auth.accessToken, allowTokenRetry = true)
+            }
+            is DriveAuthOutcome.NeedsConsent -> {
+                pendingDriveAction = action
+                _googleDriveUi.update {
+                    it.copy(isBusy = false, busyLabel = "", isLoadingSnapshots = false)
+                }
+                _driveConsentEvents.tryEmit(auth.intentSender)
+            }
+            is DriveAuthOutcome.Error -> {
+                reportDriveError(auth.message, auth.isSha1ConfigError)
+            }
+        }
+    }
+
+    private suspend fun executeDriveActionWithToken(
+        action: PendingDriveAction,
+        accessToken: String,
+        allowTokenRetry: Boolean
+    ) {
+        try {
+            when (action) {
+                PendingDriveAction.ConnectAndList -> {
+                    _googleDriveUi.update {
+                        it.copy(isBusy = true, busyLabel = "Checking 'PureBit Vault Backups' folder...")
+                    }
+                    val snapshots = googleDriveClient.listVaultSnapshots(accessToken)
+                    _googleDriveUi.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = "",
+                            isLoadingSnapshots = false,
+                            snapshots = snapshots,
+                            lastError = null,
+                            isSha1ConfigError = false
+                        )
+                    }
+                    val countNote = if (snapshots.isEmpty()) {
+                        "Ready to back up to 'PureBit Vault Backups/'"
+                    } else {
+                        "Found ${snapshots.size} Vault backup${if (snapshots.size == 1) "" else "s"} in Drive"
+                    }
+                    _snackbarEvents.tryEmit("Google Drive connected · $countNote")
+                }
+
+                PendingDriveAction.OpenSnapshots -> {
+                    _googleDriveUi.update { it.copy(isLoadingSnapshots = true, lastError = null) }
+                    val snapshots = googleDriveClient.listVaultSnapshots(accessToken)
+                    _googleDriveUi.update {
+                        it.copy(
+                            isBusy = false,
+                            busyLabel = "",
+                            isLoadingSnapshots = false,
+                            snapshots = snapshots
+                        )
+                    }
+                }
+
+                PendingDriveAction.BackupNow -> {
+                    _googleDriveUi.update {
+                        it.copy(isBusy = true, busyLabel = "Checkpointing & verifying Vault SQLite...")
+                    }
+                    val exportResult = vaultBackupManager.createVerifiedExportSnapshot()
+                    val snapshot = exportResult.getOrElse { err ->
+                        reportDriveError("Vault checkpoint failed: ${err.localizedMessage ?: "Unknown error"}")
+                        return
+                    }
+                    try {
+                        _googleDriveUi.update {
+                            it.copy(isBusy = true, busyLabel = "Uploading snapshot to PureBit Vault Backups/...")
+                        }
+                        val fileName = vaultBackupManager.suggestedBackupFileName()
+                        val uploaded = googleDriveClient.uploadVaultSnapshot(accessToken, snapshot, fileName)
+                        repository.recordVaultBackup(System.currentTimeMillis(), "Google Drive")
+                        val refreshed = runCatching {
+                            googleDriveClient.listVaultSnapshots(accessToken)
+                        }.getOrElse { listOf(uploaded) + _googleDriveUi.value.snapshots }
+                        _googleDriveUi.update {
+                            it.copy(
+                                isBusy = false,
+                                busyLabel = "",
+                                isLoadingSnapshots = false,
+                                snapshots = refreshed,
+                                lastError = null,
+                                isSha1ConfigError = false
+                            )
+                        }
+                        _snackbarEvents.tryEmit(
+                            "Backed up to Google Drive (${snapshot.trackCount} tracks, ${snapshot.playlistCount} playlists)"
+                        )
+                    } finally {
+                        runCatching { snapshot.stagedFile.delete() }
+                    }
+                }
+
+                is PendingDriveAction.RestoreSnapshot -> {
+                    _googleDriveUi.update {
+                        it.copy(
+                            isBusy = true,
+                            busyLabel = "Downloading '${action.snapshot.name}' from Drive...",
+                            isSnapshotsSheetOpen = false
+                        )
+                    }
+                    val tempFile = vaultBackupManager.createCloudRestoreStagingFile()
+                    try {
+                        googleDriveClient.downloadSnapshotToFile(
+                            accessToken = accessToken,
+                            fileId = action.snapshot.fileId,
+                            destinationFile = tempFile
+                        )
+                    } catch (t: Throwable) {
+                        runCatching { tempFile.delete() }
+                        throw t
+                    }
+
+                    _googleDriveUi.update {
+                        it.copy(isBusy = true, busyLabel = "Verifying SQLite integrity & Vault tables...")
+                    }
+                    val stagedResult = vaultBackupManager.stageAndInspectFile(tempFile, action.snapshot.name)
+                    stagedResult.onSuccess { staged ->
+                        _googleDriveUi.update { it.copy(isBusy = false, busyLabel = "") }
+                        // Hand off directly to Phase 4's verified ConfirmVaultRestoreDialog + atomic rollback restore!
+                        _vaultBackupUi.update { it.copy(pendingRestorePreview = staged) }
+                    }.onFailure { err ->
+                        reportDriveError("Cloud backup failed integrity check: ${err.localizedMessage ?: "Corrupted file"}")
+                    }
+                }
+
+                is PendingDriveAction.DeleteSnapshot -> {
+                    _googleDriveUi.update {
+                        it.copy(isBusy = true, busyLabel = "Deleting '${action.snapshot.name}'...")
+                    }
+                    googleDriveClient.deleteSnapshot(accessToken, action.snapshot.fileId)
+                    _googleDriveUi.update { state ->
+                        state.copy(
+                            isBusy = false,
+                            busyLabel = "",
+                            snapshots = state.snapshots.filterNot { it.fileId == action.snapshot.fileId }
+                        )
+                    }
+                    _snackbarEvents.tryEmit("Deleted '${action.snapshot.name}' from Google Drive")
+                }
+            }
+        } catch (_: DriveUnauthorizedException) {
+            googleDriveAuth.invalidateToken()
+            if (allowTokenRetry) {
+                when (val retryAuth = googleDriveAuth.authorize(forceFreshToken = true)) {
+                    is DriveAuthOutcome.Authorized -> {
+                        executeDriveActionWithToken(action, retryAuth.accessToken, allowTokenRetry = false)
+                    }
+                    is DriveAuthOutcome.NeedsConsent -> {
+                        pendingDriveAction = action
+                        _googleDriveUi.update {
+                            it.copy(isBusy = false, busyLabel = "", isLoadingSnapshots = false)
+                        }
+                        _driveConsentEvents.tryEmit(retryAuth.intentSender)
+                    }
+                    is DriveAuthOutcome.Error -> {
+                        reportDriveError(retryAuth.message, retryAuth.isSha1ConfigError)
+                    }
+                }
+            } else {
+                reportDriveError("Google Drive session expired — please reconnect")
+            }
+        } catch (t: Throwable) {
+            reportDriveError(t.localizedMessage ?: "Google Drive request failed")
+        }
+    }
+
+    private suspend fun syncDriveProfileIfNeeded(accessToken: String, forceRefresh: Boolean) {
+        if (!forceRefresh && _googleDriveUi.value.accountEmail.isNotBlank()) return
+        googleDriveAuth.fetchUserProfile(accessToken).onSuccess { profile ->
+            repository.saveGoogleDriveAccount(profile.email, profile.displayName)
+        }.onFailure {
+            if (_googleDriveUi.value.accountEmail.isBlank()) {
+                repository.saveGoogleDriveAccount("Google Drive Connected", "")
+            }
+        }
+    }
+
+    private fun reportDriveError(message: String, isSha1ConfigError: Boolean = false) {
+        _googleDriveUi.update {
+            it.copy(
+                isBusy = false,
+                busyLabel = "",
+                isLoadingSnapshots = false,
+                lastError = message,
+                isSha1ConfigError = isSha1ConfigError
+            )
+        }
+        _snackbarEvents.tryEmit(message)
     }
 }
 

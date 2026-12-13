@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PlayArrow
@@ -75,6 +76,12 @@ import com.example.data.local.PlaylistWithCount
 import com.example.data.local.TrackEntity
 import com.example.data.local.TrackOrigin
 import com.example.data.local.TrackWithDownload
+import com.example.data.prefs.LibraryWorkspaceMode
+import com.example.data.vault.VaultPlaylistWithCount
+import com.example.data.vault.VaultReconciliationSummary
+import com.example.data.vault.VaultResolvedAlbum
+import com.example.data.vault.VaultResolvedArtist
+import com.example.data.vault.VaultResolvedTrack
 import com.example.source.ScanProgress
 import com.example.ui.PureBitViewModel
 import com.example.ui.components.AlbumArtwork
@@ -111,15 +118,21 @@ private sealed interface LibraryDrilldown {
 @Composable
 fun LibraryScreen(
     viewModel: PureBitViewModel,
+    workspaceMode: LibraryWorkspaceMode,
     allTracks: List<TrackWithDownload>,
     albums: List<AlbumSummary>,
     artists: List<ArtistSummary>,
     playlists: List<PlaylistWithCount>,
     vaultSignatures: Set<String>,
-    vaultReviewNeededCount: Int,
+    resolvedVaultTracks: List<VaultResolvedTrack>,
+    vaultAlbums: List<VaultResolvedAlbum>,
+    vaultArtists: List<VaultResolvedArtist>,
+    vaultPlaylists: List<VaultPlaylistWithCount>,
+    vaultSummary: VaultReconciliationSummary,
     currentTrackId: String?,
     signalPath: SignalPathState,
     scanProgress: ScanProgress,
+    onWorkspaceModeChange: (LibraryWorkspaceMode) -> Unit,
     onOpenSources: () -> Unit,
     onOpenSignalPath: () -> Unit,
     onOpenVaultReview: () -> Unit,
@@ -163,18 +176,22 @@ fun LibraryScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
                 Text(
-                    text = "PUREBIT CATALOG",
+                    text = if (workspaceMode == LibraryWorkspaceMode.VAULT_ONLY) {
+                        "LIFETIME CURATION · ZERO PATHS"
+                    } else {
+                        "PUREBIT CATALOG"
+                    },
                     style = MonoSpecStyle,
                     color = ext.hiResGold
                 )
                 Text(
-                    text = "Library",
+                    text = if (workspaceMode == LibraryWorkspaceMode.VAULT_ONLY) "My Vault" else "Library",
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
@@ -182,7 +199,38 @@ fun LibraryScreen(
             SignalPathPill(signalPath = signalPath, onClick = onOpenSignalPath)
         }
 
-        if (vaultReviewNeededCount > 0) {
+        // Crisp Segmented Workspace Switcher (All Library ↔ My Vault)
+        WorkspaceModeSwitcher(
+            activeMode = workspaceMode,
+            allLibraryCount = allTracks.size,
+            vaultCount = vaultSummary.totalVaultTracks,
+            onSelectMode = { mode ->
+                drilldown = null
+                onWorkspaceModeChange(mode)
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 4.dp)
+        )
+
+        if (workspaceMode == LibraryWorkspaceMode.VAULT_ONLY) {
+            VaultWorkspaceView(
+                viewModel = viewModel,
+                resolvedTracks = resolvedVaultTracks,
+                vaultAlbums = vaultAlbums,
+                vaultArtists = vaultArtists,
+                vaultPlaylists = vaultPlaylists,
+                summary = vaultSummary,
+                allLocalTracks = allTracks,
+                currentTrackId = currentTrackId,
+                onSwitchToAllLibrary = { onWorkspaceModeChange(LibraryWorkspaceMode.ALL_LIBRARY) },
+                onOpenVaultReview = onOpenVaultReview,
+                bottomContentPadding = bottomContentPadding
+            )
+            return
+        }
+
+        if (vaultSummary.reviewNeededCount > 0) {
             Surface(
                 onClick = onOpenVaultReview,
                 color = ext.hiResGoldContainer,
@@ -199,7 +247,7 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "$vaultReviewNeededCount Vault match${if (vaultReviewNeededCount == 1) "" else "es"} ready to review",
+                        text = "${vaultSummary.reviewNeededCount} Vault match${if (vaultSummary.reviewNeededCount == 1) "" else "es"} ready to review",
                         style = MaterialTheme.typography.labelLarge,
                         color = ext.hiResGold
                     )

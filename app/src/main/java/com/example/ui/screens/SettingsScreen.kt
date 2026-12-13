@@ -49,8 +49,10 @@ import com.example.data.prefs.AudioEngineSettings
 import com.example.data.prefs.BufferProfile
 import com.example.data.vault.VaultReconciliationSummary
 import com.example.data.vault.VaultStats
+import com.example.ui.GoogleDriveUiState
 import com.example.ui.PureBitViewModel
 import com.example.ui.SystemHealthState
+import com.example.ui.VaultBackupUiState
 import com.example.ui.theme.LocalPureBitColors
 import com.example.ui.theme.MonoSpecStyle
 
@@ -63,11 +65,15 @@ fun SettingsScreen(
     totalTracks: Int,
     vaultStats: VaultStats,
     vaultSummary: VaultReconciliationSummary,
+    vaultBackupUi: VaultBackupUiState,
+    googleDriveUi: GoogleDriveUiState,
     crashReportCount: Int,
     onOpenSystemHealth: () -> Unit,
     onOpenSignalPath: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onOpenVaultReview: () -> Unit,
+    onExportVaultFile: () -> Unit,
+    onRestoreVaultFile: () -> Unit,
     bottomContentPadding: Dp
 ) {
     val ext = LocalPureBitColors.current
@@ -491,6 +497,37 @@ fun SettingsScreen(
                             Text("Re-Match")
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider(color = ext.hairlineBorder)
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    GoogleDriveConnectSection(
+                        driveUi = googleDriveUi,
+                        onConnect = { viewModel.connectGoogleDrive() },
+                        onBackupNow = { viewModel.backupVaultToGoogleDrive() },
+                        onOpenSnapshots = { viewModel.openGoogleDriveSnapshots() },
+                        onDisconnect = { viewModel.disconnectGoogleDrive() },
+                        onDismissError = { viewModel.clearGoogleDriveError() }
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider(color = ext.hairlineBorder)
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Text(
+                        text = "INSTANT FILE PICKER · LOCAL / SD / DRIVE APP",
+                        style = MonoSpecStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    VaultBackupControlsSection(
+                        backupUi = vaultBackupUi,
+                        lastBackupAt = settings.lastVaultBackupAt,
+                        lastBackupLabel = settings.lastVaultBackupLabel,
+                        onExportVaultFile = onExportVaultFile,
+                        onRestoreVaultFile = onRestoreVaultFile
+                    )
                 }
             }
         }

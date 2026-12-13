@@ -741,7 +741,7 @@ private fun VaultReviewEmptyBox(
 }
 
 @Composable
-private fun ManualVaultLinkPickerDialog(
+internal fun ManualVaultLinkPickerDialog(
     vaultTrack: VaultTrackEntity,
     allLocalTracks: List<TrackWithDownload>,
     onSelectTrack: (TrackEntity) -> Unit,

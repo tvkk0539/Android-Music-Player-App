@@ -3,9 +3,12 @@ package com.example
 import android.app.Application
 import com.example.audio.PlaybackController
 import com.example.audio.UsbDacAudioController
+import com.example.cloud.GoogleDriveAuthManager
+import com.example.cloud.GoogleDriveVaultClient
 import com.example.data.local.PureBitDatabase
 import com.example.data.prefs.PureBitPreferences
 import com.example.data.repo.PureBitRepository
+import com.example.data.vault.VaultBackupManager
 import com.example.data.vault.VaultReconciliationEngine
 import com.example.data.vault.VaultRepository
 import com.example.diagnostics.CrashReportManager
@@ -34,6 +37,8 @@ class PureBitApplication : Application() {
         private set
     lateinit var vaultReconciliationEngine: VaultReconciliationEngine
         private set
+    lateinit var vaultBackupManager: VaultBackupManager
+        private set
     lateinit var okHttpClient: OkHttpClient
         private set
     lateinit var usbDacAudioController: UsbDacAudioController
@@ -48,6 +53,10 @@ class PureBitApplication : Application() {
         private set
     lateinit var downloadManagerController: DownloadManagerController
         private set
+    lateinit var googleDriveAuthManager: GoogleDriveAuthManager
+        private set
+    lateinit var googleDriveVaultClient: GoogleDriveVaultClient
+        private set
 
     override fun onCreate() {
         // Install global crash catcher first so even early startup crashes are captured
@@ -59,6 +68,7 @@ class PureBitApplication : Application() {
         repository = PureBitRepository(database, preferences)
         vaultRepository = VaultRepository(this)
         vaultReconciliationEngine = VaultReconciliationEngine(vaultRepository, repository)
+        vaultBackupManager = VaultBackupManager(this, vaultRepository, vaultReconciliationEngine)
 
         // Preload WebDAV auth header cache and verify Vault bridge links asynchronously
         appScope.launch { preferences.preloadAuthCache() }
@@ -89,6 +99,8 @@ class PureBitApplication : Application() {
         webDavClient = WebDavClient(okHttpClient, repository)
         directUrlImporter = DirectUrlImporter(okHttpClient, webDavClient, repository)
         downloadManagerController = DownloadManagerController(this, repository)
+        googleDriveAuthManager = GoogleDriveAuthManager(this, okHttpClient)
+        googleDriveVaultClient = GoogleDriveVaultClient(okHttpClient)
 
         // Attach lock-free live audio engine snapshot to crash & diagnostic reports
         CrashReportManager.registerLiveContextProvider {

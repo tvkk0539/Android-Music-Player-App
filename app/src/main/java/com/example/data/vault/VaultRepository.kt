@@ -229,6 +229,30 @@ class VaultRepository(context: Context) {
         touchLastModifiedLocked()
     }
 
+    suspend fun addVaultTrackToPlaylist(playlistId: String, vaultTrackId: String) = vaultMutex.withLock {
+        val dao = db().vaultPlaylistDao()
+        val nextPos = (dao.getMaxPosition(playlistId) + 1).coerceAtLeast(0)
+        dao.upsertTrackCrossRefs(
+            listOf(
+                VaultPlaylistTrackCrossRef(
+                    playlistId = playlistId,
+                    vaultTrackId = vaultTrackId,
+                    position = nextPos,
+                    addedAt = System.currentTimeMillis()
+                )
+            )
+        )
+        dao.touchPlaylist(playlistId)
+        touchLastModifiedLocked()
+    }
+
+    suspend fun removeVaultTrackFromPlaylist(playlistId: String, vaultTrackId: String) = vaultMutex.withLock {
+        val dao = db().vaultPlaylistDao()
+        dao.removeTrackFromPlaylist(playlistId, vaultTrackId)
+        dao.touchPlaylist(playlistId)
+        touchLastModifiedLocked()
+    }
+
     /**
      * Flushes WAL journal into `purebit_vault.db` before atomic backup (used by Phase 4/5).
      */

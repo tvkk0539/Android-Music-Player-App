@@ -1,5 +1,6 @@
 package com.example
 
+import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
@@ -9,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
@@ -62,14 +64,17 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.DownloadStatus
+import com.example.data.prefs.LibraryWorkspaceMode
 import com.example.diagnostics.CrashReport
 import com.example.diagnostics.CrashReportSharer
 import com.example.ui.PureBitViewModel
+import com.example.ui.screens.ConfirmVaultRestoreDialog
 import com.example.ui.screens.CrashRecoveryDialog
 import com.example.ui.screens.CrashReportViewerDialog
 import com.example.ui.screens.DiagnosticsSheet
 import com.example.ui.screens.DownloadsScreen
 import com.example.ui.screens.FullNowPlayingOverlay
+import com.example.ui.screens.GoogleDriveSnapshotsSheet
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MiniPlayerBar
 import com.example.ui.screens.OnboardingScreen
@@ -77,6 +82,7 @@ import com.example.ui.screens.QueueBottomSheet
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SignalPathBottomSheet
 import com.example.ui.screens.SourcesScreen
+import com.example.ui.screens.VaultRestoreCompleteDialog
 import com.example.ui.screens.VaultReviewSheet
 import com.example.ui.theme.LocalPureBitColors
 import com.example.ui.theme.PureBitTheme
@@ -131,7 +137,12 @@ fun PureBitAppShell(
     val vaultSignatures by viewModel.vaultSignatures.collectAsStateWithLifecycle()
     val vaultStats by viewModel.vaultStats.collectAsStateWithLifecycle()
     val resolvedVaultTracks by viewModel.resolvedVaultTracks.collectAsStateWithLifecycle()
+    val vaultAlbums by viewModel.vaultAlbums.collectAsStateWithLifecycle()
+    val vaultArtists by viewModel.vaultArtists.collectAsStateWithLifecycle()
+    val vaultPlaylists by viewModel.vaultPlaylists.collectAsStateWithLifecycle()
     val vaultSummary by viewModel.vaultReconciliationSummary.collectAsStateWithLifecycle()
+    val vaultBackupUi by viewModel.vaultBackupUi.collectAsStateWithLifecycle()
+    val googleDriveUi by viewModel.googleDriveUi.collectAsStateWithLifecycle()
     val pendingCrashReport by viewModel.pendingCrashReport.collectAsStateWithLifecycle()
     val crashReports by viewModel.crashReports.collectAsStateWithLifecycle()
 
@@ -175,6 +186,51 @@ fun PureBitAppShell(
                 )
             }
             viewModel.addAndScanLocalFolder(treeUri)
+        }
+    }
+
+    // Zero-permission SAF Vault Export (saves purebit_vault.db directly to Google Drive app, Local, or SD card)
+    val exportVaultLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { destinationUri ->
+        if (destinationUri != null) {
+            viewModel.exportVaultToDocumentUri(destinationUri)
+        }
+    }
+
+    // Zero-permission SAF Vault Restore (inspects & validates before atomic swap)
+    val importVaultLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { sourceUri ->
+        if (sourceUri != null) {
+            viewModel.inspectVaultBackupUri(sourceUri)
+        }
+    }
+
+    val launchVaultExport = {
+        exportVaultLauncher.launch(viewModel.suggestedVaultBackupFileName())
+    }
+    val launchVaultRestore = {
+        importVaultLauncher.launch(arrayOf("*/*"))
+    }
+
+    // Native Google Drive OAuth2 Consent Launcher (least-privilege drive.file scope)
+    val googleDriveConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { activityResult ->
+        viewModel.onGoogleDriveConsentResult(
+            resultOk = activityResult.resultCode == Activity.RESULT_OK,
+            data = activityResult.data
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.driveConsentEvents.collect { intentSender ->
+            runCatching {
+                googleDriveConsentLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+            }.onFailure { err ->
+                viewModel.showMessage("Could not open Google Drive sign-in: ${err.localizedMessage ?: "Unknown error"}")
+            }
         }
     }
 
@@ -308,15 +364,21 @@ fun PureBitAppShell(
                         when (activeTab) {
                             PureBitDestination.LIBRARY -> LibraryScreen(
                                 viewModel = viewModel,
+                                workspaceMode = settings.workspaceMode,
                                 allTracks = allTracks,
                                 albums = albums,
                                 artists = artists,
                                 playlists = playlists,
                                 vaultSignatures = vaultSignatures,
-                                vaultReviewNeededCount = vaultSummary.reviewNeededCount,
+                                resolvedVaultTracks = resolvedVaultTracks,
+                                vaultAlbums = vaultAlbums,
+                                vaultArtists = vaultArtists,
+                                vaultPlaylists = vaultPlaylists,
+                                vaultSummary = vaultSummary,
                                 currentTrackId = playback.currentTrack?.track?.id,
                                 signalPath = signalPath,
                                 scanProgress = scanProgress,
+                                onWorkspaceModeChange = { viewModel.setWorkspaceMode(it) },
                                 onOpenSources = { activeTab = PureBitDestination.SOURCES },
                                 onOpenSignalPath = { showSignalPathSheet = true },
                                 onOpenVaultReview = { showVaultReviewSheet = true },
@@ -328,7 +390,14 @@ fun PureBitAppShell(
                                 sources = sources,
                                 scanProgress = scanProgress,
                                 webDavBrowser = webDavBrowser,
+                                vaultStats = vaultStats,
+                                vaultBackupUi = vaultBackupUi,
+                                googleDriveUi = googleDriveUi,
+                                lastVaultBackupAt = settings.lastVaultBackupAt,
+                                lastVaultBackupLabel = settings.lastVaultBackupLabel,
                                 onPickLocalFolder = { folderPickerLauncher.launch(null) },
+                                onExportVaultFile = launchVaultExport,
+                                onRestoreVaultFile = launchVaultRestore,
                                 bottomContentPadding = contentBottomPadding
                             )
 
@@ -347,6 +416,8 @@ fun PureBitAppShell(
                                 totalTracks = allTracks.size,
                                 vaultStats = vaultStats,
                                 vaultSummary = vaultSummary,
+                                vaultBackupUi = vaultBackupUi,
+                                googleDriveUi = googleDriveUi,
                                 crashReportCount = crashReports.size,
                                 onOpenSystemHealth = { showSystemHealthModal = true },
                                 onOpenSignalPath = { showSignalPathSheet = true },
@@ -355,6 +426,8 @@ fun PureBitAppShell(
                                     showDiagnosticsSheet = true
                                 },
                                 onOpenVaultReview = { showVaultReviewSheet = true },
+                                onExportVaultFile = launchVaultExport,
+                                onRestoreVaultFile = launchVaultRestore,
                                 bottomContentPadding = contentBottomPadding
                             )
                         }
@@ -473,6 +546,43 @@ fun PureBitAppShell(
                     viewModel.clearVaultManualPin(vaultTrackId, title)
                 },
                 onDismiss = { showVaultReviewSheet = false }
+            )
+        }
+
+        if (googleDriveUi.isSnapshotsSheetOpen) {
+            GoogleDriveSnapshotsSheet(
+                driveUi = googleDriveUi,
+                onRefresh = { viewModel.refreshGoogleDriveSnapshots() },
+                onBackupNow = { viewModel.backupVaultToGoogleDrive() },
+                onRestoreSnapshot = { snapshot -> viewModel.restoreVaultFromGoogleDrive(snapshot) },
+                onDeleteSnapshot = { snapshot -> viewModel.deleteGoogleDriveSnapshot(snapshot) },
+                onDismiss = { viewModel.closeGoogleDriveSnapshots() }
+            )
+        }
+
+        val pendingRestore = vaultBackupUi.pendingRestorePreview
+        if (pendingRestore != null) {
+            ConfirmVaultRestoreDialog(
+                staged = pendingRestore,
+                onConfirm = { viewModel.confirmPendingVaultRestore() },
+                onDismiss = { viewModel.cancelPendingVaultRestore() }
+            )
+        }
+
+        val restoreSummary = vaultBackupUi.lastRestoreResult
+        if (restoreSummary != null) {
+            VaultRestoreCompleteDialog(
+                result = restoreSummary,
+                onSwitchToVaultMode = {
+                    viewModel.dismissVaultRestoreResult()
+                    viewModel.setWorkspaceMode(LibraryWorkspaceMode.VAULT_ONLY)
+                    activeTab = PureBitDestination.LIBRARY
+                },
+                onOpenReviewSheet = {
+                    viewModel.dismissVaultRestoreResult()
+                    showVaultReviewSheet = true
+                },
+                onDismiss = { viewModel.dismissVaultRestoreResult() }
             )
         }
 

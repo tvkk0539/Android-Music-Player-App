@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -27,13 +28,28 @@ enum class BufferProfile(val label: String, val minBufferMs: Int, val maxBufferM
     }
 }
 
+enum class LibraryWorkspaceMode(val label: String) {
+    ALL_LIBRARY("All Library"),
+    VAULT_ONLY("My Vault");
+
+    companion object {
+        fun fromName(name: String?): LibraryWorkspaceMode =
+            entries.firstOrNull { it.name == name } ?: ALL_LIBRARY
+    }
+}
+
 data class AudioEngineSettings(
     val onboardingCompleted: Boolean = false,
     val bitPerfectUsbEnabled: Boolean = true,
     val gaplessEnabled: Boolean = true,
     val floatPcmEnabled: Boolean = true,
     val wifiOnlyDownloads: Boolean = false,
-    val bufferProfile: BufferProfile = BufferProfile.HIGH_RES_LARGE
+    val bufferProfile: BufferProfile = BufferProfile.HIGH_RES_LARGE,
+    val workspaceMode: LibraryWorkspaceMode = LibraryWorkspaceMode.ALL_LIBRARY,
+    val lastVaultBackupAt: Long = 0L,
+    val lastVaultBackupLabel: String = "",
+    val googleDriveEmail: String = "",
+    val googleDriveDisplayName: String = ""
 )
 
 class PureBitPreferences(private val context: Context) {
@@ -47,7 +63,12 @@ class PureBitPreferences(private val context: Context) {
             gaplessEnabled = prefs[KEY_GAPLESS] ?: true,
             floatPcmEnabled = prefs[KEY_FLOAT_PCM] ?: true,
             wifiOnlyDownloads = prefs[KEY_WIFI_ONLY_DOWNLOADS] ?: false,
-            bufferProfile = BufferProfile.fromName(prefs[KEY_BUFFER_PROFILE])
+            bufferProfile = BufferProfile.fromName(prefs[KEY_BUFFER_PROFILE]),
+            workspaceMode = LibraryWorkspaceMode.fromName(prefs[KEY_WORKSPACE_MODE]),
+            lastVaultBackupAt = prefs[KEY_LAST_VAULT_BACKUP_AT] ?: 0L,
+            lastVaultBackupLabel = prefs[KEY_LAST_VAULT_BACKUP_LABEL] ?: "",
+            googleDriveEmail = prefs[KEY_GDRIVE_EMAIL] ?: "",
+            googleDriveDisplayName = prefs[KEY_GDRIVE_NAME] ?: ""
         )
     }
 
@@ -107,6 +128,31 @@ class PureBitPreferences(private val context: Context) {
         context.pureBitDataStore.edit { it[KEY_BUFFER_PROFILE] = profile.name }
     }
 
+    suspend fun setWorkspaceMode(mode: LibraryWorkspaceMode) {
+        context.pureBitDataStore.edit { it[KEY_WORKSPACE_MODE] = mode.name }
+    }
+
+    suspend fun recordVaultBackup(timestampMs: Long, label: String) {
+        context.pureBitDataStore.edit {
+            it[KEY_LAST_VAULT_BACKUP_AT] = timestampMs
+            it[KEY_LAST_VAULT_BACKUP_LABEL] = label
+        }
+    }
+
+    suspend fun saveGoogleDriveAccount(email: String, displayName: String) {
+        context.pureBitDataStore.edit {
+            it[KEY_GDRIVE_EMAIL] = email.trim()
+            it[KEY_GDRIVE_NAME] = displayName.trim()
+        }
+    }
+
+    suspend fun clearGoogleDriveAccount() {
+        context.pureBitDataStore.edit {
+            it.remove(KEY_GDRIVE_EMAIL)
+            it.remove(KEY_GDRIVE_NAME)
+        }
+    }
+
     companion object {
         private const val AUTH_PREFIX = "auth_base_"
         private val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
@@ -115,5 +161,10 @@ class PureBitPreferences(private val context: Context) {
         private val KEY_FLOAT_PCM = booleanPreferencesKey("float_pcm_enabled")
         private val KEY_WIFI_ONLY_DOWNLOADS = booleanPreferencesKey("wifi_only_downloads")
         private val KEY_BUFFER_PROFILE = stringPreferencesKey("buffer_profile")
+        private val KEY_WORKSPACE_MODE = stringPreferencesKey("library_workspace_mode")
+        private val KEY_LAST_VAULT_BACKUP_AT = longPreferencesKey("last_vault_backup_at")
+        private val KEY_LAST_VAULT_BACKUP_LABEL = stringPreferencesKey("last_vault_backup_label")
+        private val KEY_GDRIVE_EMAIL = stringPreferencesKey("gdrive_account_email")
+        private val KEY_GDRIVE_NAME = stringPreferencesKey("gdrive_account_name")
     }
 }
