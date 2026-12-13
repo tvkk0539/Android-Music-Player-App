@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.media.AudioFormat
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -22,6 +23,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
 import com.example.PureBitApplication
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,7 +37,10 @@ class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private var exoPlayer: ExoPlayer? = null
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serviceExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e("PlaybackService", "Background playback service coroutine error", throwable)
+    }
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + serviceExceptionHandler)
 
     override fun onCreate() {
         super.onCreate()
@@ -90,7 +95,9 @@ class PlaybackService : MediaSessionService() {
                 format: Format,
                 decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?
             ) {
+                // Capture all ExoPlayer state synchronously on the main thread before switching to Dispatchers.IO
                 val trackId = player.currentMediaItem?.mediaId
+                val playerDurationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
                 val sampleRate = format.sampleRate.takeIf { it > 0 } ?: 0
                 val channels = format.channelCount.takeIf { it > 0 } ?: 2
                 val pcmEncoding = mapExoEncodingToAndroid(format.pcmEncoding)
@@ -99,40 +106,44 @@ class PlaybackService : MediaSessionService() {
                 val bitrateKbps = if (format.bitrate > 0) format.bitrate / 1000 else 0
 
                 serviceScope.launch {
-                    val latestSettings = app.repository.settingsFlow.first()
-                    val sourceLabel = buildString {
-                        append(codecName)
-                        if (bitDepth > 0) append(" · ${bitDepth}-bit")
-                        if (sampleRate > 0) append(" · ${formatKhz(sampleRate)}")
-                    }
-                    app.usbDacAudioController.updateSourceAndDecoderTelemetry(
-                        sourceLabel = sourceLabel,
-                        sampleRateHz = sampleRate,
-                        bitDepth = bitDepth,
-                        channels = channels,
-                        pcmEncoding = pcmEncoding,
-                        bitPerfectPreference = latestSettings.bitPerfectUsbEnabled
-                    )
-
-                    // Enrich cloud or previously unprobed tracks in Room with exact decoded audio specs
-                    if (!trackId.isNullOrBlank() && sampleRate > 0) {
-                        val existing = app.repository.getTrackWithDownload(trackId)?.track
-                        if (existing != null && (existing.sampleRateHz == 0 || existing.bitDepth == 0)) {
-                            val isLossless = existing.isLossless || codecName in setOf("FLAC", "WAV", "ALAC", "PCM", "AIFF")
-                            val effectiveBitDepth = if (existing.bitDepth > 0) existing.bitDepth else bitDepth
-                            val isHiRes = isLossless && (effectiveBitDepth >= 24 || sampleRate > 48_000)
-                            app.repository.updateTrackTechnicalSpecs(
-                                trackId = trackId,
-                                codec = if (existing.codec == "AUDIO") codecName else existing.codec,
-                                sampleRateHz = sampleRate,
-                                bitDepth = effectiveBitDepth,
-                                bitrateKbps = if (existing.bitrateKbps > 0) existing.bitrateKbps else bitrateKbps,
-                                channels = channels,
-                                durationMs = player.duration.takeIf { it > 0L } ?: existing.durationMs,
-                                isLossless = isLossless,
-                                isHiRes = isHiRes
-                            )
+                    runCatching {
+                        val latestSettings = app.repository.settingsFlow.first()
+                        val sourceLabel = buildString {
+                            append(codecName)
+                            if (bitDepth > 0) append(" · ${bitDepth}-bit")
+                            if (sampleRate > 0) append(" · ${formatKhz(sampleRate)}")
                         }
+                        app.usbDacAudioController.updateSourceAndDecoderTelemetry(
+                            sourceLabel = sourceLabel,
+                            sampleRateHz = sampleRate,
+                            bitDepth = bitDepth,
+                            channels = channels,
+                            pcmEncoding = pcmEncoding,
+                            bitPerfectPreference = latestSettings.bitPerfectUsbEnabled
+                        )
+
+                        // Enrich cloud or previously unprobed tracks in Room with exact decoded audio specs
+                        if (!trackId.isNullOrBlank() && sampleRate > 0) {
+                            val existing = app.repository.getTrackWithDownload(trackId)?.track
+                            if (existing != null && (existing.sampleRateHz == 0 || existing.bitDepth == 0)) {
+                                val isLossless = existing.isLossless || codecName in setOf("FLAC", "WAV", "ALAC", "PCM", "AIFF")
+                                val effectiveBitDepth = if (existing.bitDepth > 0) existing.bitDepth else bitDepth
+                                val isHiRes = isLossless && (effectiveBitDepth >= 24 || sampleRate > 48_000)
+                                app.repository.updateTrackTechnicalSpecs(
+                                    trackId = trackId,
+                                    codec = if (existing.codec == "AUDIO") codecName else existing.codec,
+                                    sampleRateHz = sampleRate,
+                                    bitDepth = effectiveBitDepth,
+                                    bitrateKbps = if (existing.bitrateKbps > 0) existing.bitrateKbps else bitrateKbps,
+                                    channels = channels,
+                                    durationMs = playerDurationMs.takeIf { it > 0L } ?: existing.durationMs,
+                                    isLossless = isLossless,
+                                    isHiRes = isHiRes
+                                )
+                            }
+                        }
+                    }.onFailure { error ->
+                        Log.w("PlaybackService", "Failed to update audio telemetry or track specs", error)
                     }
                 }
             }
