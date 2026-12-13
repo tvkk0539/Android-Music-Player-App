@@ -21,6 +21,11 @@ data class VaultBatchResult(
     val totalProcessed: Int
 )
 
+data class VaultTrackInspection(
+    val vaultTrack: VaultTrackEntity,
+    val memberPlaylists: List<VaultPlaylistEntity>
+)
+
 /**
  * Repository for the separate `purebit_vault.db` Lifetime Vault database.
  *
@@ -121,6 +126,31 @@ class VaultRepository(context: Context) {
     suspend fun removeVaultTrack(vaultId: String) = vaultMutex.withLock {
         db().vaultTrackDao().deleteById(vaultId)
         touchLastModifiedLocked()
+    }
+
+    /**
+     * Inspects an already-saved Vault track (matched from a live local/cloud track) along with all
+     * Vault playlists it belongs to so the UI can present safe management & removal warnings.
+     */
+    suspend fun inspectVaultTrackByLocalTrack(source: TrackEntity): VaultTrackInspection? = vaultMutex.withLock {
+        val signature = TrackMetadataNormalizer.computeSignatureHash(source.title, source.artist, source.album)
+        val matches = db().vaultTrackDao().findBySignatureHash(signature)
+        if (matches.isEmpty()) return@withLock null
+        val best = matches.firstOrNull { candidate ->
+            candidate.durationMs == 0L || source.durationMs == 0L ||
+                kotlin.math.abs(candidate.durationMs - source.durationMs) <= 4_000L
+        } ?: matches.first()
+        val playlists = db().vaultPlaylistDao().getPlaylistsForTrack(best.vaultId)
+        VaultTrackInspection(vaultTrack = best, memberPlaylists = playlists)
+    }
+
+    /**
+     * Inspects a Vault track directly by its portable `vaultId` along with its Vault playlist memberships.
+     */
+    suspend fun inspectVaultTrackById(vaultId: String): VaultTrackInspection? = vaultMutex.withLock {
+        val entity = db().vaultTrackDao().getById(vaultId) ?: return@withLock null
+        val playlists = db().vaultPlaylistDao().getPlaylistsForTrack(entity.vaultId)
+        VaultTrackInspection(vaultTrack = entity, memberPlaylists = playlists)
     }
 
     suspend fun toggleVaultFavorite(vaultId: String, currentFavorite: Boolean) = vaultMutex.withLock {

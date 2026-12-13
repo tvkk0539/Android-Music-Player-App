@@ -64,6 +64,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.DownloadStatus
+import com.example.data.local.TrackEntity
 import com.example.data.prefs.LibraryWorkspaceMode
 import com.example.diagnostics.CrashReport
 import com.example.diagnostics.CrashReportSharer
@@ -77,6 +78,7 @@ import com.example.ui.screens.FullNowPlayingOverlay
 import com.example.ui.screens.GoogleDriveSnapshotsSheet
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MiniPlayerBar
+import com.example.ui.screens.NowPlayingLibraryPlaylistSheet
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.QueueBottomSheet
 import com.example.ui.screens.SettingsScreen
@@ -84,6 +86,7 @@ import com.example.ui.screens.SignalPathBottomSheet
 import com.example.ui.screens.SourcesScreen
 import com.example.ui.screens.VaultRestoreCompleteDialog
 import com.example.ui.screens.VaultReviewSheet
+import com.example.ui.screens.VaultTrackManageDialog
 import com.example.ui.theme.LocalPureBitColors
 import com.example.ui.theme.PureBitTheme
 
@@ -142,6 +145,7 @@ fun PureBitAppShell(
     val vaultPlaylists by viewModel.vaultPlaylists.collectAsStateWithLifecycle()
     val vaultSummary by viewModel.vaultReconciliationSummary.collectAsStateWithLifecycle()
     val vaultBackupUi by viewModel.vaultBackupUi.collectAsStateWithLifecycle()
+    val vaultTrackManageState by viewModel.vaultTrackManageState.collectAsStateWithLifecycle()
     val googleDriveUi by viewModel.googleDriveUi.collectAsStateWithLifecycle()
     val pendingCrashReport by viewModel.pendingCrashReport.collectAsStateWithLifecycle()
     val crashReports by viewModel.crashReports.collectAsStateWithLifecycle()
@@ -155,6 +159,7 @@ fun PureBitAppShell(
     var showDiagnosticsSheet by remember { mutableStateOf(false) }
     var showVaultReviewSheet by remember { mutableStateOf(false) }
     var inspectedCrashReport by remember { mutableStateOf<CrashReport?>(null) }
+    var nowPlayingTrackForLibraryPlaylist by remember { mutableStateOf<TrackEntity?>(null) }
 
     val activeDownloadCount = remember(downloads) {
         downloads.count {
@@ -453,10 +458,21 @@ fun PureBitAppShell(
             exit = slideOutVertically(targetOffsetY = { it })
         ) {
             val activeTrackEntity = playback.currentTrack?.track
+            val matchedVaultTrack = remember(activeTrackEntity?.id, resolvedVaultTracks) {
+                activeTrackEntity?.let { viewModel.findVaultTrackFor(it, resolvedVaultTracks) }
+            }
+            val isInVault = matchedVaultTrack != null ||
+                (activeTrackEntity != null && viewModel.isTrackInVault(activeTrackEntity, vaultSignatures))
+            val isActiveFavorite = if (matchedVaultTrack != null) {
+                matchedVaultTrack.isFavorite
+            } else {
+                activeTrackEntity?.isFavorite == true
+            }
             FullNowPlayingOverlay(
                 playback = playback,
                 signalPath = signalPath,
-                isInVault = activeTrackEntity != null && viewModel.isTrackInVault(activeTrackEntity, vaultSignatures),
+                isInVault = isInVault,
+                isActiveFavorite = isActiveFavorite,
                 onCollapse = { showNowPlaying = false },
                 onTogglePlayPause = { viewModel.togglePlayPause() },
                 onSkipNext = { viewModel.skipNext() },
@@ -464,14 +480,35 @@ fun PureBitAppShell(
                 onSeekTo = { viewModel.seekTo(it) },
                 onToggleShuffle = { viewModel.toggleShuffle() },
                 onCycleRepeat = { viewModel.cycleRepeatMode() },
-                onToggleFavorite = {
-                    playback.currentTrack?.track?.let { viewModel.toggleFavorite(it) }
+                onSaveToVault = {
+                    activeTrackEntity?.let { viewModel.toggleTrackInVault(it) }
                 },
-                onToggleVault = {
-                    playback.currentTrack?.track?.let { viewModel.toggleTrackInVault(it) }
+                onManageVaultPlaylists = {
+                    val vt = matchedVaultTrack
+                    if (vt != null) {
+                        viewModel.openVaultTrackManager(vt)
+                    } else if (activeTrackEntity != null) {
+                        viewModel.toggleTrackInVault(activeTrackEntity)
+                    }
+                },
+                onRemoveFromVault = {
+                    val vt = matchedVaultTrack
+                    if (vt != null) {
+                        viewModel.requestSafeRemoveVaultTrack(vt)
+                    } else if (activeTrackEntity != null) {
+                        viewModel.toggleTrackInVault(activeTrackEntity)
+                    }
+                },
+                onToggleFavorite = {
+                    activeTrackEntity?.let { track ->
+                        viewModel.toggleNowPlayingFavorite(track, matchedVaultTrack)
+                    }
+                },
+                onAddToLibraryPlaylist = {
+                    activeTrackEntity?.let { nowPlayingTrackForLibraryPlaylist = it }
                 },
                 onDownloadClick = {
-                    playback.currentTrack?.track?.let { viewModel.enqueueDownload(it) }
+                    activeTrackEntity?.let { viewModel.enqueueDownload(it) }
                 },
                 onOpenSignalPath = { showSignalPathSheet = true },
                 onOpenQueue = { showQueueSheet = true },
@@ -583,6 +620,37 @@ fun PureBitAppShell(
                     showVaultReviewSheet = true
                 },
                 onDismiss = { viewModel.dismissVaultRestoreResult() }
+            )
+        }
+
+        val managedVaultTrack = vaultTrackManageState
+        if (managedVaultTrack != null) {
+            VaultTrackManageDialog(
+                state = managedVaultTrack,
+                allVaultPlaylists = vaultPlaylists,
+                onTogglePlaylist = { playlistId, playlistName ->
+                    viewModel.toggleManagedVaultTrackPlaylist(playlistId, playlistName)
+                },
+                onCreatePlaylistAndAdd = { name ->
+                    viewModel.createVaultPlaylistAndAddManagedTrack(name)
+                },
+                onConfirmRemove = { viewModel.confirmRemoveManagedVaultTrack() },
+                onDismiss = { viewModel.dismissVaultTrackManage() }
+            )
+        }
+
+        val trackForLibPlaylist = nowPlayingTrackForLibraryPlaylist
+        if (trackForLibPlaylist != null) {
+            NowPlayingLibraryPlaylistSheet(
+                track = trackForLibPlaylist,
+                playlists = playlists,
+                onSelectPlaylist = { playlistId, playlistName ->
+                    viewModel.addTrackToPlaylist(playlistId, playlistName, trackForLibPlaylist)
+                },
+                onCreatePlaylistAndAdd = { name ->
+                    viewModel.createLibraryPlaylistAndAddTrack(name, trackForLibPlaylist)
+                },
+                onDismiss = { nowPlayingTrackForLibraryPlaylist = null }
             )
         }
 

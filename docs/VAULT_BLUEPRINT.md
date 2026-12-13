@@ -1,6 +1,6 @@
 # PureBit Lifetime Vault & Google Drive Sync — Architecture Blueprint
 
-> **Status:** All 5 Phases Complete  
+> **Status:** All 6 Phases Complete  
 > **Owner:** PureBit Architecture  
 > **Scope:** Dual-Database Lifetime Curation (`purebit_vault.db` ↔ `purebit_library.db`), Cross-DB Smart Reconciliation Engine, Vault Mode Switcher, Atomic SQLite Backup/Restore, and Native Google Drive Connect (`PureBit Vault Backups/`).
 
@@ -188,3 +188,35 @@ Each phase is built, compile-verified, and ready to test on your phone independe
 - [x] **Phase 5 — Native Google Drive Connect (`PureBit Vault Backups/`)** *(Completed)*
   - Add `GoogleDriveAuthManager.kt` + `GoogleDriveVaultClient.kt` (OkHttp Drive REST v3, `drive.file` scope, visible `PureBit Vault Backups/` folder, versioned snapshots list, 1-tap Cloud Backup & Cloud Restore).
   - Add **Google Drive Connect** UI in **Sources** and **Audio (Settings)** + clear step-by-step SHA-1 setup guide in `/docs/GOOGLE_DRIVE_SETUP.md` for GitHub Actions release APKs.
+
+---
+
+## 7. Phase 6 Blueprint — Now Playing Dedicated Utility Row, Passive Badges & Strict Dual-DB Isolation *(Completed)*
+
+### 7.1 Visual Layout & Future-Proof Dedicated Utility Row (`FullNowPlayingOverlay`)
+- **Dedicated Action & Badge Row (directly under Album Artwork):**
+  - **Left Slot (Stream / Offline Action & Status):**
+    - On **Cloud / WebDAV / HTTPS streaming tracks**: displays a compact **`⬇ Download`** button when not downloaded, and transitions to a compact emerald **`✓ OFFLINE`** badge once saved locally (replaces the bulky bottom download card below Play/Pause, saving vertical space!).
+    - On **Local device tracks**: stays clean and open for future audiophile utilities (Lyrics, EQ, etc.).
+  - **Right Slot (Passive Status Badges + Single `⋮` Menu):**
+    - Passive gold **`VAULT`** pill badge — visible **only** when the playing song exists in `purebit_vault.db` (non-interactive; zero accidental adds/removes).
+    - Passive gold **`♥`** heart badge — visible **only** when the playing song is favorited in its active database scope (Vault Favorite if in Vault; All Library Favorite if not in Vault; non-interactive).
+    - Single 48dp **`⋮` (MoreVert)** button matching the Tracks tab interaction model.
+- **Full-Width Title Row:** Track title and `Artist — Album` receive 100% edge-to-edge horizontal width with zero icon crowding.
+- **Pure Audio Spec Telemetry Strip (below Artist — Album):** Dedicated exclusively to technical format telemetry (`FLAC · 24-bit · 96kHz`).
+
+### 7.2 Strict Dual-Database Isolation in Now Playing `⋮` Menu
+- **Case A — Playing track IS ALREADY in My Lifetime Vault (`purebit_vault.db`):**
+  - **Add to Vault Playlist:** Opens the Vault playlist organizer (with inline "+ New Vault Playlist") directly over Now Playing.
+  - **Add to Vault Favorites / Remove from Vault Favorites:** Toggles `vault_tracks.is_favorite` **exclusively in `purebit_vault.db`** (never touches or pollutes `purebit_library.db` All Library favorites).
+  - **Add to Library Playlist:** Clearly labeled secondary option for All Library playlists.
+  - **Download Offline:** Shown only for Cloud tracks not yet downloaded.
+  - **Remove from My Vault...:** Opens the 2-step removal confirmation dialog with Vault playlist-impact warning.
+- **Case B — Playing track is NOT in My Lifetime Vault (`purebit_library.db` only):**
+  - **Save to My Vault:** Copies portable metadata (zero file paths) into `purebit_vault.db`.
+  - **Add to Favorites / Remove from Favorites:** Toggles `tracks.is_favorite` **exclusively in `purebit_library.db`** (does not auto-add to My Vault).
+  - **Add to Playlist:** Opens the All Library playlist picker (with inline "+ New Playlist") directly over Now Playing.
+  - **Download Offline:** Shown only for Cloud tracks not yet downloaded.
+
+- [x] **Phase 6 — Now Playing Dedicated Utility Row, Passive Badges & Strict Dual-DB Isolation** *(Completed)*
+

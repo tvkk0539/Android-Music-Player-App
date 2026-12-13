@@ -117,6 +117,16 @@ interface VaultPlaylistDao {
     @Query("SELECT * FROM vault_playlists WHERE LOWER(name) = LOWER(:name) LIMIT 1")
     suspend fun findByNameIgnoreCase(name: String): VaultPlaylistEntity?
 
+    @Query(
+        """
+        SELECT p.* FROM vault_playlists p
+        INNER JOIN vault_playlist_tracks pt ON p.id = pt.playlist_id
+        WHERE pt.vault_track_id = :vaultTrackId
+        ORDER BY p.name COLLATE NOCASE ASC
+        """
+    )
+    suspend fun getPlaylistsForTrack(vaultTrackId: String): List<VaultPlaylistEntity>
+
     @Query("SELECT COALESCE(MAX(position), -1) FROM vault_playlist_tracks WHERE playlist_id = :playlistId")
     suspend fun getMaxPosition(playlistId: String): Int
 

@@ -327,7 +327,7 @@ fun VaultWorkspaceView(
                                     onAddToVaultPlaylist = { trackForPlaylistPicker = item.vaultTrack },
                                     onLinkManually = { trackForManualLinker = item.vaultTrack },
                                     onOpenReview = onOpenVaultReview,
-                                    onRemoveFromVault = { viewModel.removeVaultTrack(item.vaultTrack) }
+                                    onRemoveFromVault = { viewModel.requestSafeRemoveVaultTrack(item.vaultTrack) }
                                 )
                                 HorizontalDivider(
                                     color = ext.hairlineBorder,
@@ -1124,7 +1124,7 @@ private fun VaultDrilldownView(
                     onAddToVaultPlaylist = { onAddToVaultPlaylist(item.vaultTrack) },
                     onLinkManually = { onOpenManualLinker(item.vaultTrack) },
                     onOpenReview = onOpenVaultReview,
-                    onRemoveFromVault = { viewModel.removeVaultTrack(item.vaultTrack) },
+                    onRemoveFromVault = { viewModel.requestSafeRemoveVaultTrack(item.vaultTrack) },
                     onRemoveFromPlaylist = if (drilldown is VaultDrilldown.Playlist) {
                         { viewModel.removeVaultTrackFromPlaylist(drilldown.item.playlist.id, item.vaultTrack.vaultId) }
                     } else null

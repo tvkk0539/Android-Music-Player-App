@@ -48,7 +48,9 @@
 
     <!-- Lifetime Vault -->
     <string name="cd_save_to_vault">Save to Lifetime Vault</string>
-    <string name="cd_in_vault">Saved in Lifetime Vault</string>
+    <string name="cd_in_vault">Saved in Lifetime Vault — tap to manage</string>
+    <string name="cd_more_options">Track options</string>
     <string name="vault_add_action">Save to My Vault</string>
+    <string name="vault_manage_action">Manage in My Vault</string>
     <string name="vault_remove_action">Remove from My Vault</string>
 </resources>

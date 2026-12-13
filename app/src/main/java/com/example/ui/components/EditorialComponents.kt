@@ -363,7 +363,7 @@ fun TrackListItem(
                     text = {
                         Text(
                             text = if (isInVault) {
-                                stringResource(R.string.vault_remove_action)
+                                stringResource(R.string.vault_manage_action)
                             } else {
                                 stringResource(R.string.vault_add_action)
                             },

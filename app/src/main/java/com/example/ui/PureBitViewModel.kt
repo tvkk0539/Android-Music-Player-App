@@ -99,6 +99,13 @@ data class GoogleDriveUiState(
     val isSnapshotsSheetOpen: Boolean = false
 )
 
+data class VaultTrackManageState(
+    val vaultTrack: VaultTrackEntity,
+    val memberPlaylistIds: Set<String> = emptySet(),
+    val memberPlaylistNames: List<String> = emptyList(),
+    val openDirectlyToRemoveConfirm: Boolean = false
+)
+
 private sealed interface PendingDriveAction {
     data object ConnectAndList : PendingDriveAction
     data object BackupNow : PendingDriveAction
@@ -187,6 +194,9 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
 
     private val _vaultBackupUi = MutableStateFlow(VaultBackupUiState())
     val vaultBackupUi: StateFlow<VaultBackupUiState> = _vaultBackupUi.asStateFlow()
+
+    private val _vaultTrackManageState = MutableStateFlow<VaultTrackManageState?>(null)
+    val vaultTrackManageState: StateFlow<VaultTrackManageState?> = _vaultTrackManageState.asStateFlow()
 
     private val _googleDriveUi = MutableStateFlow(GoogleDriveUiState())
     val googleDriveUi: StateFlow<GoogleDriveUiState> = _googleDriveUi.asStateFlow()
@@ -316,6 +326,16 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.addTrackToPlaylist(playlistId, track.id)
             _snackbarEvents.tryEmit("Added '${track.title}' to $playlistName")
+        }
+    }
+
+    fun createLibraryPlaylistAndAddTrack(name: String, track: TrackEntity) {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) return
+        viewModelScope.launch {
+            val created = repository.createPlaylist(cleanName)
+            repository.addTrackToPlaylist(created.id, track.id)
+            _snackbarEvents.tryEmit("Created '$cleanName' and added '${track.title}'")
         }
     }
 
@@ -651,13 +671,82 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
     fun isTrackInVault(track: TrackEntity, signatures: Set<String>): Boolean =
         VaultRepository.signatureFor(track) in signatures
 
+    /**
+     * Resolves the matching portable [VaultTrackEntity] for a currently playing or visible track,
+     * preferring the active Vault Bridge link (handles manual pins & fuzzy matches) and falling back
+     * to portable signature matching.
+     */
+    fun findVaultTrackFor(
+        track: TrackEntity,
+        resolved: List<VaultResolvedTrack>
+    ): VaultTrackEntity? {
+        resolved.firstOrNull { it.matchedTrack?.track?.id == track.id }?.let { return it.vaultTrack }
+        val sig = VaultRepository.signatureFor(track)
+        return resolved.firstOrNull { it.vaultTrack.signatureHash == sig }?.vaultTrack
+    }
+
+    /**
+     * Strict Dual-Database Favorite Isolation for Now Playing:
+     * - If the playing track IS ALREADY in My Lifetime Vault → toggles `vault_tracks.is_favorite`
+     *   EXCLUSIVELY inside `purebit_vault.db` (never pollutes All Library favorites).
+     * - If the playing track is NOT in My Lifetime Vault → toggles `tracks.is_favorite`
+     *   EXCLUSIVELY inside `purebit_library.db` (never touches `purebit_vault.db`).
+     */
+    fun toggleNowPlayingFavorite(track: TrackEntity, matchedVaultTrack: VaultTrackEntity?) {
+        viewModelScope.launch {
+            if (matchedVaultTrack != null) {
+                val nowFav = !matchedVaultTrack.isFavorite
+                vaultRepository.toggleVaultFavorite(matchedVaultTrack.vaultId, matchedVaultTrack.isFavorite)
+                _snackbarEvents.tryEmit(
+                    if (nowFav) "Added '${track.title}' to Vault Favorites"
+                    else "Removed '${track.title}' from Vault Favorites"
+                )
+            } else {
+                val nowFav = !track.isFavorite
+                repository.toggleFavorite(track.id, track.isFavorite)
+                _snackbarEvents.tryEmit(
+                    if (nowFav) "Added '${track.title}' to Favorites"
+                    else "Removed '${track.title}' from Favorites"
+                )
+            }
+        }
+    }
+
+    fun openVaultTrackManager(vaultTrack: VaultTrackEntity) {
+        viewModelScope.launch {
+            val inspection = vaultRepository.inspectVaultTrackById(vaultTrack.vaultId)
+            val target = inspection?.vaultTrack ?: vaultTrack
+            val playlists = inspection?.memberPlaylists.orEmpty()
+            _vaultTrackManageState.value = VaultTrackManageState(
+                vaultTrack = target,
+                memberPlaylistIds = playlists.map { it.id }.toSet(),
+                memberPlaylistNames = playlists.map { it.name },
+                openDirectlyToRemoveConfirm = false
+            )
+        }
+    }
+
+    /**
+     * Asymmetric Vault Curation Guard (prevents accidental removal from Now Playing or Library):
+     * - If the track is NOT yet in My Lifetime Vault → 1-tap instant save.
+     * - If the track IS ALREADY in My Lifetime Vault → NEVER deletes on tap; opens the Vault Track
+     *   Management & Safe Removal dialog with playlist membership info and explicit confirmation.
+     */
     fun toggleTrackInVault(track: TrackEntity) {
         viewModelScope.launch {
             val sig = VaultRepository.signatureFor(track)
             if (sig in vaultSignatures.value) {
-                vaultRepository.removeTrackFromVaultByTrack(track)
-                vaultReconciliation.reconcileAll(triggerReason = "vault_remove")
-                _snackbarEvents.tryEmit("Removed '${track.title}' from My Vault")
+                val inspection = vaultRepository.inspectVaultTrackByLocalTrack(track)
+                if (inspection != null) {
+                    _vaultTrackManageState.value = VaultTrackManageState(
+                        vaultTrack = inspection.vaultTrack,
+                        memberPlaylistIds = inspection.memberPlaylists.map { it.id }.toSet(),
+                        memberPlaylistNames = inspection.memberPlaylists.map { it.name },
+                        openDirectlyToRemoveConfirm = false
+                    )
+                } else {
+                    _snackbarEvents.tryEmit("'${track.title}' is already saved in My Lifetime Vault")
+                }
             } else {
                 val (_, newlyAdded) = vaultRepository.addTrackToVault(track)
                 vaultReconciliation.reconcileAll(triggerReason = "vault_add")
@@ -667,6 +756,84 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
         }
+    }
+
+    /**
+     * Opens the safe removal confirmation dialog for a Vault track (used from My Vault workspace)
+     * showing which Vault playlists will also be affected before deleting.
+     */
+    fun requestSafeRemoveVaultTrack(vaultTrack: VaultTrackEntity) {
+        viewModelScope.launch {
+            val inspection = vaultRepository.inspectVaultTrackById(vaultTrack.vaultId)
+            val target = inspection?.vaultTrack ?: vaultTrack
+            val playlists = inspection?.memberPlaylists.orEmpty()
+            _vaultTrackManageState.value = VaultTrackManageState(
+                vaultTrack = target,
+                memberPlaylistIds = playlists.map { it.id }.toSet(),
+                memberPlaylistNames = playlists.map { it.name },
+                openDirectlyToRemoveConfirm = true
+            )
+        }
+    }
+
+    fun toggleManagedVaultTrackPlaylist(playlistId: String, playlistName: String) {
+        val current = _vaultTrackManageState.value ?: return
+        viewModelScope.launch {
+            val vaultId = current.vaultTrack.vaultId
+            val isMember = playlistId in current.memberPlaylistIds
+            if (isMember) {
+                vaultRepository.removeVaultTrackFromPlaylist(playlistId, vaultId)
+                _snackbarEvents.tryEmit("Removed '${current.vaultTrack.title}' from '$playlistName'")
+            } else {
+                vaultRepository.addVaultTrackToPlaylist(playlistId, vaultId)
+                _snackbarEvents.tryEmit("Added '${current.vaultTrack.title}' to '$playlistName'")
+            }
+            val refreshed = vaultRepository.inspectVaultTrackById(vaultId)
+            if (refreshed != null) {
+                _vaultTrackManageState.update { state ->
+                    state?.copy(
+                        vaultTrack = refreshed.vaultTrack,
+                        memberPlaylistIds = refreshed.memberPlaylists.map { it.id }.toSet(),
+                        memberPlaylistNames = refreshed.memberPlaylists.map { it.name }
+                    )
+                }
+            }
+        }
+    }
+
+    fun createVaultPlaylistAndAddManagedTrack(name: String) {
+        val cleanName = name.trim()
+        val current = _vaultTrackManageState.value ?: return
+        if (cleanName.isBlank()) return
+        viewModelScope.launch {
+            val newPlaylistId = vaultRepository.createVaultPlaylist(cleanName)
+            vaultRepository.addVaultTrackToPlaylist(newPlaylistId, current.vaultTrack.vaultId)
+            val refreshed = vaultRepository.inspectVaultTrackById(current.vaultTrack.vaultId)
+            if (refreshed != null) {
+                _vaultTrackManageState.update { state ->
+                    state?.copy(
+                        vaultTrack = refreshed.vaultTrack,
+                        memberPlaylistIds = refreshed.memberPlaylists.map { it.id }.toSet(),
+                        memberPlaylistNames = refreshed.memberPlaylists.map { it.name }
+                    )
+                }
+            }
+            _snackbarEvents.tryEmit("Created '$cleanName' and added '${current.vaultTrack.title}'")
+        }
+    }
+
+    fun confirmRemoveManagedVaultTrack() {
+        val current = _vaultTrackManageState.value ?: return
+        _vaultTrackManageState.value = null
+        viewModelScope.launch {
+            vaultRepository.removeVaultTrack(current.vaultTrack.vaultId)
+            vaultReconciliation.reconcileAll(triggerReason = "vault_confirmed_remove")
+            _snackbarEvents.tryEmit("Removed '${current.vaultTrack.title}' from My Lifetime Vault")
+        }
+    }
+
+    fun dismissVaultTrackManage() {
+        _vaultTrackManageState.value = null
     }
 
     fun addTracksToVault(label: String, tracks: List<TrackEntity>) {
