@@ -54,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -208,10 +209,20 @@ fun FullNowPlayingOverlay(
 
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(track.id) {
+        isScrubbing = false
+    }
+    val hasValidDuration = playback.durationMs > 0L
     val durationMs = playback.durationMs.coerceAtLeast(1L)
-    val liveFraction = (playback.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    val liveFraction = if (hasValidDuration) {
+        (playback.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
     val sliderValue = if (isScrubbing) scrubFraction else liveFraction
-    val displayPosMs = if (isScrubbing) (scrubFraction * durationMs).toLong() else playback.positionMs
+    val displayPosMs = if (isScrubbing && hasValidDuration) {
+        (scrubFraction * durationMs).toLong()
+    } else {
+        playback.positionMs
+    }
 
     Box(
         modifier = Modifier
@@ -381,12 +392,15 @@ fun FullNowPlayingOverlay(
             // Precision Scrubber
             Slider(
                 value = sliderValue,
+                enabled = hasValidDuration,
                 onValueChange = {
                     isScrubbing = true
                     scrubFraction = it
                 },
                 onValueChangeFinished = {
-                    onSeekTo((scrubFraction * durationMs).toLong())
+                    if (hasValidDuration) {
+                        onSeekTo((scrubFraction * durationMs).toLong())
+                    }
                     isScrubbing = false
                 },
                 colors = SliderDefaults.colors(

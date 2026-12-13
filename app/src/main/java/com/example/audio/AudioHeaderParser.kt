@@ -45,8 +45,9 @@ object AudioHeaderParser {
     }
 
     /**
-     * Parses raw binary headers for FLAC (STREAMINFO) and WAV (RIFF fmt/data) streams
-     * to extract genuine sample rate, bit depth, channels, and exact duration.
+     * Parses raw binary headers for FLAC (STREAMINFO, including ID3v2-prefixed FLACs) and
+     * WAV (RIFF fmt/data, including extended broadcast/studio chunks) to extract genuine
+     * sample rate, bit depth, channels, and exact duration.
      */
     fun parseStreamHeader(
         inputStream: InputStream,
@@ -54,10 +55,48 @@ object AudioHeaderParser {
         fileSizeBytes: Long
     ): ParsedAudioHeader {
         val (inferredCodec, inferredLossless) = inferCodecFromExtension(fileName)
-        val headerBuf = ByteArray(128)
-        val read = runCatching { readFullyUpTo(inputStream, headerBuf) }.getOrDefault(0)
+        var headerBuf = ByteArray(4096)
+        var read = runCatching { readFullyUpTo(inputStream, headerBuf) }.getOrDefault(0)
         if (read < 12) {
             return ParsedAudioHeader(codec = inferredCodec, isLossless = inferredLossless)
+        }
+
+        // Handle ID3v2 tags prepended before FLAC or WAV audio streams
+        if (headerBuf[0] == 'I'.code.toByte() &&
+            headerBuf[1] == 'D'.code.toByte() &&
+            headerBuf[2] == '3'.code.toByte() &&
+            read >= 10
+        ) {
+            val flags = headerBuf[5].toInt() and 0xFF
+            val id3PayloadSize = ((headerBuf[6].toInt() and 0x7F) shl 21) or
+                ((headerBuf[7].toInt() and 0x7F) shl 14) or
+                ((headerBuf[8].toInt() and 0x7F) shl 7) or
+                (headerBuf[9].toInt() and 0x7F)
+            val footerSize = if ((flags and 0x10) != 0) 10 else 0
+            val totalId3Size = 10L + id3PayloadSize.toLong() + footerSize.toLong()
+            if (totalId3Size in 10L..32_000_000L) {
+                val afterId3 = ByteArray(128)
+                val postRead = if (totalId3Size < read) {
+                    val start = totalId3Size.toInt()
+                    val available = (read - start).coerceAtMost(afterId3.size)
+                    System.arraycopy(headerBuf, start, afterId3, 0, available)
+                    if (available < afterId3.size) {
+                        available + runCatching {
+                            readFullyUpToOffset(inputStream, afterId3, available)
+                        }.getOrDefault(0)
+                    } else {
+                        available
+                    }
+                } else {
+                    val toSkip = totalId3Size - read
+                    val skipped = runCatching { skipExactly(inputStream, toSkip) }.getOrDefault(false)
+                    if (skipped) runCatching { readFullyUpTo(inputStream, afterId3) }.getOrDefault(0) else 0
+                }
+                if (postRead >= 12) {
+                    headerBuf = afterId3
+                    read = postRead
+                }
+            }
         }
 
         // Check FLAC magic "fLaC"
@@ -200,13 +239,32 @@ object AudioHeaderParser {
         )
     }
 
-    private fun readFullyUpTo(input: InputStream, dest: ByteArray): Int {
+    private fun readFullyUpTo(input: InputStream, dest: ByteArray): Int =
+        readFullyUpToOffset(input, dest, 0)
+
+    private fun readFullyUpToOffset(input: InputStream, dest: ByteArray, startOffset: Int): Int {
         var total = 0
-        while (total < dest.size) {
-            val n = input.read(dest, total, dest.size - total)
+        while (startOffset + total < dest.size) {
+            val n = input.read(dest, startOffset + total, dest.size - (startOffset + total))
             if (n <= 0) break
             total += n
         }
         return total
+    }
+
+    private fun skipExactly(input: InputStream, bytesToSkip: Long): Boolean {
+        var remaining = bytesToSkip
+        val scratch = ByteArray(4096)
+        while (remaining > 0L) {
+            val skipped = input.skip(remaining)
+            if (skipped > 0L) {
+                remaining -= skipped
+            } else {
+                val read = input.read(scratch, 0, remaining.coerceAtMost(scratch.size.toLong()).toInt())
+                if (read <= 0) return false
+                remaining -= read
+            }
+        }
+        return true
     }
 }

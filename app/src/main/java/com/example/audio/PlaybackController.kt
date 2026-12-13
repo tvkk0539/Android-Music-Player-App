@@ -40,6 +40,7 @@ data class PlaybackUiState(
     val bufferedPositionMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val isSeekable: Boolean = true,
     val playingFromOfflineCache: Boolean = false,
     val errorMessage: String? = null
 )
@@ -58,6 +59,7 @@ class PlaybackController(
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
     private var queueSnapshot: List<TrackWithDownload> = emptyList()
+    private var seekHoldUntilMs: Long = 0L
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -67,12 +69,14 @@ class PlaybackController(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             val controller = mediaController ?: return
+            val now = android.os.SystemClock.elapsedRealtime()
             _state.update {
                 it.copy(
                     isBuffering = playbackState == Player.STATE_BUFFERING,
                     durationMs = controller.duration.takeIf { d -> d > 0L } ?: it.currentTrack?.track?.durationMs ?: 0L,
-                    positionMs = controller.currentPosition.coerceAtLeast(0L),
-                    bufferedPositionMs = controller.bufferedPosition.coerceAtLeast(0L)
+                    positionMs = if (now < seekHoldUntilMs) it.positionMs else controller.currentPosition.coerceAtLeast(0L),
+                    bufferedPositionMs = controller.bufferedPosition.coerceAtLeast(0L),
+                    isSeekable = controller.isCurrentMediaItemSeekable
                 )
             }
         }
@@ -190,9 +194,24 @@ class PlaybackController(
 
     fun seekTo(positionMs: Long) {
         val controller = mediaController ?: return
-        val clamped = positionMs.coerceAtLeast(0L)
+        val maxDuration = controller.duration.takeIf { it > 0L } ?: _state.value.durationMs
+        val clamped = if (maxDuration > 0L) {
+            positionMs.coerceIn(0L, maxDuration)
+        } else {
+            positionMs.coerceAtLeast(0L)
+        }
+        CrashReportManager.recordBreadcrumb(
+            "SEEK",
+            "target=${clamped}ms playerDur=${controller.duration}ms seekable=${controller.isCurrentMediaItemSeekable}"
+        )
+        seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 700L
         controller.seekTo(clamped)
-        _state.update { it.copy(positionMs = clamped) }
+        _state.update {
+            it.copy(
+                positionMs = clamped,
+                isSeekable = controller.isCurrentMediaItemSeekable
+            )
+        }
     }
 
     fun jumpToQueueIndex(index: Int) {
@@ -320,6 +339,7 @@ class PlaybackController(
                 isPlaying = controller.isPlaying,
                 shuffleEnabled = controller.shuffleModeEnabled,
                 repeatMode = controller.repeatMode,
+                isSeekable = controller.isCurrentMediaItemSeekable,
                 durationMs = controller.duration.takeIf { d -> d > 0L } ?: track?.track?.durationMs ?: it.durationMs,
                 positionMs = controller.currentPosition.coerceAtLeast(0L),
                 playingFromOfflineCache = isOfflineCached
@@ -333,12 +353,14 @@ class PlaybackController(
             while (isActive) {
                 val controller = mediaController
                 if (controller != null) {
+                    val now = android.os.SystemClock.elapsedRealtime()
                     _state.update {
                         it.copy(
-                            positionMs = controller.currentPosition.coerceAtLeast(0L),
+                            positionMs = if (now < seekHoldUntilMs) it.positionMs else controller.currentPosition.coerceAtLeast(0L),
                             durationMs = controller.duration.takeIf { d -> d > 0L } ?: it.durationMs,
                             bufferedPositionMs = controller.bufferedPosition.coerceAtLeast(0L),
-                            isPlaying = controller.isPlaying
+                            isPlaying = controller.isPlaying,
+                            isSeekable = controller.isCurrentMediaItemSeekable
                         )
                     }
                 }
