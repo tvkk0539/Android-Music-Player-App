@@ -323,6 +323,8 @@ class PureBitRepository(
     suspend fun setFloatPcmEnabled(enabled: Boolean) = preferences.setFloatPcmEnabled(enabled)
     suspend fun setWifiOnlyDownloads(enabled: Boolean) = preferences.setWifiOnlyDownloads(enabled)
     suspend fun setBufferProfile(profile: BufferProfile) = preferences.setBufferProfile(profile)
+    suspend fun setOpenSubsonicServerLyricsFallback(enabled: Boolean) =
+        preferences.setOpenSubsonicServerLyricsFallback(enabled)
     suspend fun setWorkspaceMode(mode: LibraryWorkspaceMode) = preferences.setWorkspaceMode(mode)
     suspend fun recordVaultBackup(timestampMs: Long, label: String) =
         preferences.recordVaultBackup(timestampMs, label)

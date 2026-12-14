@@ -116,8 +116,11 @@ data class VaultTrackManageState(
 data class LyricsUiState(
     val trackId: String? = null,
     val isLoading: Boolean = false,
+    val isFetchingServerLyrics: Boolean = false,
     val document: LyricsDocument? = null,
-    val hasAttachedLyrics: Boolean = false
+    val hasAttachedLyrics: Boolean = false,
+    val hasServerCachedLyrics: Boolean = false,
+    val serverLyricsMessage: String? = null
 ) {
     val hasLyrics: Boolean
         get() = document != null && document.lines.isNotEmpty()
@@ -761,6 +764,16 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.setBufferProfile(profile)
             _snackbarEvents.tryEmit("Buffer profile updated: ${profile.label}")
+        }
+    }
+
+    fun setOpenSubsonicServerLyricsFallback(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setOpenSubsonicServerLyricsFallback(enabled)
+            val current = playbackState.value.currentTrack
+            if (enabled && current != null && !_lyricsState.value.hasLyrics) {
+                loadLyricsForTrackInternal(current, forceRefresh = true, allowServerFallbackOverride = true)
+            }
         }
     }
 
@@ -1555,7 +1568,8 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
 
     private suspend fun loadLyricsForTrackInternal(
         trackWithDownload: TrackWithDownload?,
-        forceRefresh: Boolean
+        forceRefresh: Boolean,
+        allowServerFallbackOverride: Boolean? = null
     ) {
         if (trackWithDownload == null) {
             _lyricsState.value = LyricsUiState()
@@ -1564,20 +1578,26 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
         val trackId = trackWithDownload.track.id
         _lyricsState.update { prev ->
             if (prev.trackId == trackId && !forceRefresh) {
-                prev.copy(isLoading = true)
+                prev.copy(isLoading = true, serverLyricsMessage = null)
             } else {
                 LyricsUiState(trackId = trackId, isLoading = true)
             }
         }
+        val allowServerFallback = allowServerFallbackOverride
+            ?: settings.value.openSubsonicServerLyricsFallback
         val resolved = offlineLyricsRepository.resolveLyrics(
             trackWithDownload = trackWithDownload,
-            forceRefresh = forceRefresh
+            forceRefresh = forceRefresh,
+            allowServerFallback = allowServerFallback
         )
         _lyricsState.value = LyricsUiState(
             trackId = trackId,
             isLoading = false,
+            isFetchingServerLyrics = false,
             document = resolved.document,
-            hasAttachedLyrics = resolved.hasAttachedLyrics
+            hasAttachedLyrics = resolved.hasAttachedLyrics,
+            hasServerCachedLyrics = resolved.hasServerCachedLyrics,
+            serverLyricsMessage = null
         )
     }
 
@@ -1585,6 +1605,66 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
         val current = playbackState.value.currentTrack ?: return
         viewModelScope.launch {
             loadLyricsForTrackInternal(current, forceRefresh = true)
+        }
+    }
+
+    fun fetchOpenSubsonicLyricsForTrack(trackWithDownload: TrackWithDownload) {
+        val track = trackWithDownload.track
+        if (_lyricsState.value.isFetchingServerLyrics && _lyricsState.value.trackId == track.id) return
+
+        viewModelScope.launch {
+            _lyricsState.update { prev ->
+                prev.copy(
+                    trackId = track.id,
+                    isFetchingServerLyrics = true,
+                    serverLyricsMessage = null
+                )
+            }
+            offlineLyricsRepository.fetchOpenSubsonicLyricsOnDemand(trackWithDownload)
+                .onSuccess { doc ->
+                    if (playbackState.value.currentTrack?.track?.id == track.id) {
+                        _lyricsState.value = LyricsUiState(
+                            trackId = track.id,
+                            isLoading = false,
+                            isFetchingServerLyrics = false,
+                            document = doc,
+                            hasAttachedLyrics = false,
+                            hasServerCachedLyrics = true,
+                            serverLyricsMessage = null
+                        )
+                    }
+                    _snackbarEvents.tryEmit("Fetched ${doc.syncMode.badgeLabel} lyrics from OpenSubsonic server")
+                }
+                .onFailure { err ->
+                    val safeMsg = OpenSubsonicAuthSigner.redactUrl(
+                        err.localizedMessage ?: "No lyrics available on server"
+                    )
+                    if (playbackState.value.currentTrack?.track?.id == track.id) {
+                        _lyricsState.update { prev ->
+                            prev.copy(
+                                isFetchingServerLyrics = false,
+                                serverLyricsMessage = safeMsg
+                            )
+                        }
+                    }
+                    _snackbarEvents.tryEmit(safeMsg)
+                }
+        }
+    }
+
+    fun clearServerLyricsForTrack(track: TrackEntity) {
+        viewModelScope.launch {
+            val removed = offlineLyricsRepository.clearServerCachedLyrics(track)
+            if (playbackState.value.currentTrack?.track?.id == track.id) {
+                loadLyricsForTrackInternal(
+                    trackWithDownload = playbackState.value.currentTrack,
+                    forceRefresh = true,
+                    allowServerFallbackOverride = false
+                )
+            }
+            if (removed) {
+                _snackbarEvents.tryEmit("Cleared cached server lyrics for '${track.title}'")
+            }
         }
     }
 
@@ -1596,8 +1676,11 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
                         _lyricsState.value = LyricsUiState(
                             trackId = track.id,
                             isLoading = false,
+                            isFetchingServerLyrics = false,
                             document = doc,
-                            hasAttachedLyrics = true
+                            hasAttachedLyrics = true,
+                            hasServerCachedLyrics = offlineLyricsRepository.hasServerCachedLyrics(track),
+                            serverLyricsMessage = null
                         )
                     }
                     _snackbarEvents.tryEmit("Attached ${doc.syncMode.badgeLabel} lyrics for '${track.title}'")

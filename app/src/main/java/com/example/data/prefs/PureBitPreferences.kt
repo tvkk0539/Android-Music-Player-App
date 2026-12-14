@@ -54,7 +54,8 @@ data class AudioEngineSettings(
     val lastVaultBackupAt: Long = 0L,
     val lastVaultBackupLabel: String = "",
     val googleDriveEmail: String = "",
-    val googleDriveDisplayName: String = ""
+    val googleDriveDisplayName: String = "",
+    val openSubsonicServerLyricsFallback: Boolean = false
 )
 
 class PureBitPreferences(private val context: Context) {
@@ -78,7 +79,8 @@ class PureBitPreferences(private val context: Context) {
             lastVaultBackupAt = prefs[KEY_LAST_VAULT_BACKUP_AT] ?: 0L,
             lastVaultBackupLabel = prefs[KEY_LAST_VAULT_BACKUP_LABEL] ?: "",
             googleDriveEmail = prefs[KEY_GDRIVE_EMAIL] ?: "",
-            googleDriveDisplayName = prefs[KEY_GDRIVE_NAME] ?: ""
+            googleDriveDisplayName = prefs[KEY_GDRIVE_NAME] ?: "",
+            openSubsonicServerLyricsFallback = prefs[KEY_OPENSUBSONIC_LYRICS_FALLBACK] ?: false
         )
     }
 
@@ -192,6 +194,10 @@ class PureBitPreferences(private val context: Context) {
         context.pureBitDataStore.edit { it[KEY_BUFFER_PROFILE] = profile.name }
     }
 
+    suspend fun setOpenSubsonicServerLyricsFallback(enabled: Boolean) {
+        context.pureBitDataStore.edit { it[KEY_OPENSUBSONIC_LYRICS_FALLBACK] = enabled }
+    }
+
     suspend fun setWorkspaceMode(mode: LibraryWorkspaceMode) {
         context.pureBitDataStore.edit { it[KEY_WORKSPACE_MODE] = mode.name }
     }
@@ -231,5 +237,6 @@ class PureBitPreferences(private val context: Context) {
         private val KEY_LAST_VAULT_BACKUP_LABEL = stringPreferencesKey("last_vault_backup_label")
         private val KEY_GDRIVE_EMAIL = stringPreferencesKey("gdrive_account_email")
         private val KEY_GDRIVE_NAME = stringPreferencesKey("gdrive_account_name")
+        private val KEY_OPENSUBSONIC_LYRICS_FALLBACK = booleanPreferencesKey("opensubsonic_server_lyrics_fallback")
     }
 }

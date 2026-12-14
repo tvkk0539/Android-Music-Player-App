@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -69,6 +70,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.audio.PlaybackUiState
+import com.example.source.opensubsonic.OpenSubsonicDownloadResolver
 import com.example.ui.LyricsUiState
 import com.example.ui.components.AlbumArtwork
 import com.example.ui.components.rememberPureBitArtworkRequest
@@ -98,12 +100,14 @@ fun FullScreenLyricsOverlay(
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSeekTo: (Long) -> Unit,
-    onAttachLyrics: () -> Unit
+    onAttachLyrics: () -> Unit,
+    onFetchServerLyrics: () -> Unit = {}
 ) {
     BackHandler(onBack = onCollapse)
 
     val current = playback.currentTrack ?: return
     val track = current.track
+    val isOpenSubsonicTrack = OpenSubsonicDownloadResolver.isOpenSubsonicTrack(track)
     val ext = LocalPureBitColors.current
 
     var isScrubbing by remember { mutableStateOf(false) }
@@ -318,12 +322,55 @@ fun FullScreenLyricsOverlay(
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = "Attach a local .ttml or .lrc file now, or add matching sidecar / embedded tags to your audio folder.",
+                                    text = if (isOpenSubsonicTrack) {
+                                        "Attach a local .ttml or .lrc file now, or optionally fetch lyrics on demand from your OpenSubsonic server."
+                                    } else {
+                                        "Attach a local .ttml or .lrc file now, or add matching sidecar / embedded tags to your audio folder."
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
                                 )
                                 Spacer(modifier = Modifier.height(18.dp))
+                                if (isOpenSubsonicTrack) {
+                                    OutlinedButton(
+                                        onClick = onFetchServerLyrics,
+                                        enabled = !lyricsState.isFetchingServerLyrics,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)),
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("fullscreen_lyrics_fetch_server_btn")
+                                    ) {
+                                        if (lyricsState.isFetchingServerLyrics) {
+                                            CircularProgressIndicator(
+                                                color = MaterialTheme.colorScheme.primary,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Outlined.CloudDownload,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = stringResource(
+                                                if (lyricsState.isFetchingServerLyrics) {
+                                                    R.string.lyrics_fetching_server
+                                                } else {
+                                                    R.string.lyrics_fetch_server_action
+                                                }
+                                            ),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                }
                                 OutlinedButton(
                                     onClick = onAttachLyrics,
                                     border = BorderStroke(1.dp, ext.hiResGold.copy(alpha = 0.7f)),
@@ -343,6 +390,15 @@ fun FullScreenLyricsOverlay(
                                         text = "Attach .ttml / .lrc File",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = ext.hiResGold
+                                    )
+                                }
+                                if (!lyricsState.serverLyricsMessage.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Text(
+                                        text = lyricsState.serverLyricsMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
                                     )
                                 }
                             }

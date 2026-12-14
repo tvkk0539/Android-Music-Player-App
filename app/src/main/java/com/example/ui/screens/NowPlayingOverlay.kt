@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
@@ -99,9 +100,11 @@ import com.example.audio.PlaybackUiState
 import com.example.audio.SignalPathState
 import com.example.data.local.MediaSourceEntity
 import com.example.data.local.PlaylistWithCount
+import com.example.data.local.SourceType
 import com.example.data.local.TrackEntity
 import com.example.data.local.TrackOrigin
 import com.example.source.ExternalAudioResolver
+import com.example.source.opensubsonic.OpenSubsonicDownloadResolver
 import com.example.ui.LyricsUiState
 import com.example.ui.components.AlbumArtwork
 import com.example.ui.components.AudioSpecBadge
@@ -238,6 +241,8 @@ fun FullNowPlayingOverlay(
     onDownloadClick: () -> Unit,
     onAttachLyrics: () -> Unit,
     onClearAttachedLyrics: () -> Unit,
+    onFetchServerLyrics: () -> Unit = {},
+    onClearServerLyrics: () -> Unit = {},
     onExpandFullScreenLyrics: (() -> Unit)? = null,
     onOpenSignalPath: () -> Unit,
     onOpenQueue: () -> Unit,
@@ -246,6 +251,8 @@ fun FullNowPlayingOverlay(
     val current = playback.currentTrack ?: return
     val track = current.track
     val isExternalPreview = ExternalAudioResolver.isTransientExternalTrack(track)
+    val isOpenSubsonicTrack = activeTrackSource?.type == SourceType.OPENSUBSONIC ||
+        OpenSubsonicDownloadResolver.isOpenSubsonicTrack(track)
     val ext = LocalPureBitColors.current
 
     var isScrubbing by remember { mutableStateOf(false) }
@@ -380,9 +387,11 @@ fun FullNowPlayingOverlay(
                                 InlineLyricsCard(
                                     lyricsState = lyricsState,
                                     playback = playback,
+                                    isOpenSubsonicTrack = isOpenSubsonicTrack,
                                     isExpandedHeight = isInlineExpanded,
                                     onSeekTo = onSeekTo,
                                     onAttachLyrics = onAttachLyrics,
+                                    onFetchServerLyrics = onFetchServerLyrics,
                                     onExpandClick = {
                                         if (onExpandFullScreenLyrics != null) {
                                             onExpandFullScreenLyrics()
@@ -731,6 +740,37 @@ fun FullNowPlayingOverlay(
                                 }
                             )
 
+                            if (isOpenSubsonicTrack && !lyricsState.hasLyrics) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(
+                                                if (lyricsState.isFetchingServerLyrics) {
+                                                    R.string.lyrics_fetching_server
+                                                } else {
+                                                    R.string.lyrics_fetch_server_action
+                                                }
+                                            ),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.CloudDownload,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    enabled = !lyricsState.isFetchingServerLyrics,
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        showInlineLyrics = true
+                                        onFetchServerLyrics()
+                                    },
+                                    modifier = Modifier.testTag("menu_fetch_server_lyrics")
+                                )
+                            }
+
                             if (lyricsState.hasAttachedLyrics) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.lyrics_clear_action)) },
@@ -745,6 +785,22 @@ fun FullNowPlayingOverlay(
                                         moreMenuExpanded = false
                                         onClearAttachedLyrics()
                                     }
+                                )
+                            } else if (lyricsState.hasServerCachedLyrics) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.lyrics_clear_server_action)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        onClearServerLyrics()
+                                    },
+                                    modifier = Modifier.testTag("menu_clear_server_lyrics")
                                 )
                             }
 
@@ -1019,9 +1075,11 @@ fun FullNowPlayingOverlay(
 private fun InlineLyricsCard(
     lyricsState: LyricsUiState,
     playback: PlaybackUiState,
+    isOpenSubsonicTrack: Boolean,
     isExpandedHeight: Boolean,
     onSeekTo: (Long) -> Unit,
     onAttachLyrics: () -> Unit,
+    onFetchServerLyrics: () -> Unit,
     onExpandClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1116,18 +1174,60 @@ private fun InlineLyricsCard(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Place a matching .ttml or .lrc file beside this track, embed lyrics tags, or attach one manually.",
+                            text = if (isOpenSubsonicTrack) {
+                                "No local or embedded lyrics found. Attach a .ttml / .lrc file or fetch optionally from your OpenSubsonic server."
+                            } else {
+                                "Place a matching .ttml or .lrc file beside this track, embed lyrics tags, or attach one manually."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(2.dp))
+                        if (isOpenSubsonicTrack) {
+                            OutlinedButton(
+                                onClick = onFetchServerLyrics,
+                                enabled = !lyricsState.isFetchingServerLyrics,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("inline_lyrics_fetch_server_btn")
+                            ) {
+                                if (lyricsState.isFetchingServerLyrics) {
+                                    CircularProgressIndicator(
+                                        color = MaterialTheme.colorScheme.primary,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CloudDownload,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(
+                                        if (lyricsState.isFetchingServerLyrics) {
+                                            R.string.lyrics_fetching_server
+                                        } else {
+                                            R.string.lyrics_fetch_server_action
+                                        }
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                         OutlinedButton(
                             onClick = onAttachLyrics,
                             border = BorderStroke(1.dp, ext.hiResGold.copy(alpha = 0.65f)),
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier
-                                .heightIn(min = 42.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("inline_lyrics_attach_btn")
                         ) {
                             Icon(
@@ -1141,6 +1241,16 @@ private fun InlineLyricsCard(
                                 text = "Attach .ttml / .lrc File",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = ext.hiResGold
+                            )
+                        }
+                        if (!lyricsState.serverLyricsMessage.isNullOrBlank()) {
+                            Text(
+                                text = lyricsState.serverLyricsMessage,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

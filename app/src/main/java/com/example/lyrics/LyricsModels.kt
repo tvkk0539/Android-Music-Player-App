@@ -10,7 +10,8 @@ enum class LyricsSyncMode(val badgeLabel: String) {
 enum class LyricsSourceType(val label: String) {
     ATTACHED_FILE("Attached File"),
     SIDECAR_FILE("Folder Sidecar"),
-    EMBEDDED_TAG("Embedded Tag")
+    EMBEDDED_TAG("Embedded Tag"),
+    SERVER_CACHE("OpenSubsonic Server")
 }
 
 enum class LyricsLineAlignment {

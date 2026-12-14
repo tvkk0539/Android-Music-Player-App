@@ -106,8 +106,11 @@ class OpenSubsonicClient(
     /**
      * Strictly on-demand server lyrics fetch (called only when user manually requests it
      * or explicitly opts in; never invoked automatically during sync or playback by default).
+     *
+     * Prefers OpenSubsonic `/rest/getLyricsBySongId` (structured synced lyrics) and gracefully
+     * falls back to classic Subsonic `/rest/getLyrics` by artist/title if unavailable.
      */
-    suspend fun fetchOptionalLyrics(
+    suspend fun fetchLyricsBySongId(
         credentials: OpenSubsonicCredentials,
         songId: String,
         artist: String = "",
@@ -117,16 +120,19 @@ class OpenSubsonicClient(
             baseUrl = OpenSubsonicAuthSigner.normalizeBaseUrl(credentials.baseUrl)
         )
 
-        val structured = runCatching {
-            val body = executeJsonGet(
-                credentials = normalizedCreds,
-                endpoint = "getLyricsBySongId",
-                params = mapOf("id" to songId)
-            )
-            OpenSubsonicJsonParser.parseLyricsBySongId(body)
-        }.getOrNull()
+        if (songId.isNotBlank()) {
+            val structured = runCatching {
+                val body = executeJsonGet(
+                    credentials = normalizedCreds,
+                    endpoint = "getLyricsBySongId",
+                    params = mapOf("id" to songId),
+                    maxResponseBytes = MAX_LYRICS_RESPONSE_BYTES
+                )
+                OpenSubsonicJsonParser.parseLyricsBySongId(body)
+            }.getOrNull()
 
-        if (structured != null) return@withContext structured
+            if (structured != null) return@withContext structured
+        }
 
         if (artist.isNotBlank() || title.isNotBlank()) {
             val params = buildMap {
@@ -137,7 +143,8 @@ class OpenSubsonicClient(
                 val body = executeJsonGet(
                     credentials = normalizedCreds,
                     endpoint = "getLyrics",
-                    params = params
+                    params = params,
+                    maxResponseBytes = MAX_LYRICS_RESPONSE_BYTES
                 )
                 OpenSubsonicJsonParser.parseClassicLyrics(body)
             }.getOrNull()
@@ -145,6 +152,21 @@ class OpenSubsonicClient(
 
         null
     }
+
+    /**
+     * Alias for [fetchLyricsBySongId] preserving compatibility with Phase 1 callers.
+     */
+    suspend fun fetchOptionalLyrics(
+        credentials: OpenSubsonicCredentials,
+        songId: String,
+        artist: String = "",
+        title: String = ""
+    ): OpenSubsonicLyricsPayload? = fetchLyricsBySongId(
+        credentials = credentials,
+        songId = songId,
+        artist = artist,
+        title = title
+    )
 
     private fun fetchViaAlbumList2(
         credentials: OpenSubsonicCredentials,
@@ -242,7 +264,8 @@ class OpenSubsonicClient(
     private fun executeJsonGet(
         credentials: OpenSubsonicCredentials,
         endpoint: String,
-        params: Map<String, String> = emptyMap()
+        params: Map<String, String> = emptyMap(),
+        maxResponseBytes: Int = MAX_JSON_RESPONSE_BYTES
     ): String {
         val unsignedUrl = OpenSubsonicAuthSigner.buildUnsignedEndpointUrl(
             baseUrl = credentials.baseUrl,
@@ -259,13 +282,28 @@ class OpenSubsonicClient(
 
         return try {
             okHttpClient.newCall(request).execute().use { response ->
-                val bodyText = response.body?.string().orEmpty()
+                val body = response.body
                 if (!response.isSuccessful) {
                     val safeUrl = OpenSubsonicAuthSigner.redactUrl(unsignedUrl.toString())
                     throw OpenSubsonicException(
                         message = "HTTP ${response.code} from $safeUrl"
                     )
                 }
+                val contentLength = body?.contentLength() ?: -1L
+                if (contentLength > maxResponseBytes) {
+                    throw OpenSubsonicException(
+                        message = "Server response exceeded safety size limit."
+                    )
+                }
+                val bodyText = body?.source()?.let { source ->
+                    val limited = source.peek()
+                    if (limited.request(maxResponseBytes.toLong() + 1L)) {
+                        throw OpenSubsonicException(
+                            message = "Server response exceeded safety size limit."
+                        )
+                    }
+                    source.readUtf8()
+                }.orEmpty()
                 if (bodyText.isBlank()) {
                     throw OpenSubsonicException(message = "Empty response from OpenSubsonic server.")
                 }
@@ -286,5 +324,7 @@ class OpenSubsonicClient(
         private const val ALBUM_PAGE_SIZE = 500
         private const val MAX_ALBUM_PAGES = 100
         private const val MAX_DIRECTORY_VISITS = 4_000
+        private const val MAX_JSON_RESPONSE_BYTES = 16 * 1024 * 1024 // 16 MB safety cap for large album lists
+        private const val MAX_LYRICS_RESPONSE_BYTES = 2 * 1024 * 1024 // 2 MB safety cap for lyrics payloads
     }
 }

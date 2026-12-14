@@ -735,6 +735,12 @@ fun PureBitAppShell(
                 onClearAttachedLyrics = {
                     activeTrackEntity?.let { viewModel.clearAttachedLyricsForTrack(it) }
                 },
+                onFetchServerLyrics = {
+                    playback.currentTrack?.let { viewModel.fetchOpenSubsonicLyricsForTrack(it) }
+                },
+                onClearServerLyrics = {
+                    activeTrackEntity?.let { viewModel.clearServerLyricsForTrack(it) }
+                },
                 onExpandFullScreenLyrics = {
                     showFullScreenLyrics = true
                 },
@@ -770,6 +776,9 @@ fun PureBitAppShell(
                         trackForLyricsAttachment = activeTrackEntity
                         attachLyricsLauncher.launch(arrayOf("*/*"))
                     }
+                },
+                onFetchServerLyrics = {
+                    playback.currentTrack?.let { viewModel.fetchOpenSubsonicLyricsForTrack(it) }
                 }
             )
         }

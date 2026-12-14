@@ -1,6 +1,6 @@
 # PureBit Universal OpenSubsonic Integration — Architecture Blueprint
 
-> **Status:** In Progress (3 of 5 Phases Complete)  
+> **Status:** In Progress (4 of 5 Phases Complete)  
 > **Owner:** PureBit Architecture  
 > **Charter:** Governed by root `/AGENTS.md`  
 > **Scope:** Add a universal, server-agnostic **OpenSubsonic / Subsonic 1.16.1** integration to PureBit supporting Navidrome, Gonic, Airsonic-Advanced, LMS, Ampache, Funkwhale, Jellyfin plugins, and custom self-hosted servers—delivering raw bit-perfect lossless streaming (`format=raw`), fast rich-metadata indexing, authenticated cover art caching, bit-identical offline downloads, unified Library + Source filtering, Lifetime Vault auto-reconciliation, and strictly optional on-demand server lyrics.
@@ -120,14 +120,14 @@
 - **Verification Gate:** `compile_applet` + unit tests for download URL resolution & URL sanitization pass cleanly.
 
 ### Phase 4 — Strictly Optional On-Demand OpenSubsonic Lyrics Integration
-- [ ] Add `fetchLyricsBySongId(source, songId, artist, title)` to `OpenSubsonicClient`:
+- [x] Add `fetchLyricsBySongId(source, songId, artist, title)` to `OpenSubsonicClient`:
   - Supports OpenSubsonic `/rest/getLyricsBySongId` (structured synced lyrics mapped cleanly to PureBit's `LyricsDocument` with millisecond timestamps) with graceful fallback to classic `/rest/getLyrics`.
-- [ ] Enforce strict **Offline-First Priority & Opt-In Policy**:
+- [x] Enforce strict **Offline-First Priority & Opt-In Policy**:
   - Offline priority remains untouched: **1. Attached file → 2. Same-folder sidecar → 3. Embedded audio tags**.
   - Add an opt-in preference toggle in `AudioEngineScreen` (`Allow OpenSubsonic Server Lyrics Fallback`, **default `OFF`**).
   - In the Now Playing Lyrics view & Track Options menu (for OpenSubsonic tracks when no local/embedded lyrics are found), provide an explicit manual **"Fetch Lyrics from Server"** action.
   - Cache fetched server lyrics in app-private storage (indexed by track ID) so they remain available offline—never overwriting user-attached or embedded lyrics.
-- [ ] Add pure JVM unit tests (`OpenSubsonicLyricsMapperTest.kt`) verifying structured synced lyrics conversion, plain fallback, and strict priority protection.
+- [x] Add pure JVM unit tests (`OpenSubsonicLyricsMapperTest.kt`) verifying structured synced lyrics conversion, plain fallback, and strict priority protection.
 - **Verification Gate:** `compile_applet` + `./gradlew :app:testDebugUnitTest --tests "com.example.OpenSubsonic*" --tests "com.example.Lyrics*"` pass cleanly.
 
 ### Phase 5 — Server Inspector, Playlist Import, Security Audit & Final Verification
@@ -150,3 +150,4 @@
 | 2026-12-14 | Phase 1 | Complete | Added `SourceType.OPENSUBSONIC`, `OpenSubsonicModels`, `OpenSubsonicAuthSigner` (SecureRandom salted MD5 + strict origin & `/rest/` path boundary matching + log redaction), resilient `OpenSubsonicJsonParser`, universal `OpenSubsonicClient` (`getAlbumList2` + `getIndexes` folder fallback), `OpenSubsonicAuthInterceptor` wired in `PureBitApplication`, `PureBitPreferences` credential cache, and verified via `compile_applet` + `OpenSubsonicAuthSignerTest` + `OpenSubsonicParserTest` + full regression suite. |
 | 2026-12-14 | Phase 2 | Complete | Built `OpenSubsonicSyncEngine` & `OpenSubsonicTrackMapper`, upgraded Room `TrackDao`/`MediaSourceDao` to `@Upsert` + chunked batching & SQLite >900-ID pruning guard (preserving offline downloads, playlists, and local favorites across rescans) + credential cleanup on source delete, implemented Coil `ImageLoaderFactory` on `PureBitApplication` + unified `rememberPureBitArtworkRequest` (supporting authenticated remote `/rest/getCoverArt` across Library, Now Playing, Track Details, and Cinema Lyrics), added `Connect OpenSubsonic Server` card & editorial `AddOpenSubsonicDialog` with live server probe in `Menu → Sources`, and verified via `compile_applet` + `OpenSubsonicSyncMapperTest` + 47/47 passing tests. |
 | 2026-12-14 | Phase 3 | Complete | Hardened Media3 playback & `OfflineDownloadService` with `OpenSubsonicDownloadResolver` (`format=raw` enforcement, `/rest/download` primary with automatic `/rest/stream?format=raw` fallback on HTTP or Subsonic JSON/XML error payloads, allowlisted lossless extensions, cold-start auth cache hydration in `OpenSubsonicAuthInterceptor`, accurate lossless codec labels in `PlaybackService` `SignalPathState`, and redacted playback/download errors), added 1-tap `LibrarySourceFilter` in `LibraryScreen` scoping Tracks/Albums/Artists/Favorites/Drilldowns without adding a bottom tab, updated `TrackDetailsSheet` with `OPENSUBSONIC` badge, server origin label, and redacted server/file URLs, and verified via `compile_applet` + `OpenSubsonicPhase3Test` + full PureBit JVM test suite. |
+| 2026-12-14 | Phase 4 | Complete | Implemented strictly optional on-demand OpenSubsonic lyrics: added `fetchLyricsBySongId` with 2 MB response cap in `OpenSubsonicClient`, `LyricsSourceType.SERVER_CACHE`, `OpenSubsonicLyricsMapper` (structured synced ms conversion, enhanced LRC syllable upgrade, classic `/rest/getLyrics` fallback, lossless LRC offline cache serialization, and strict 4-tier offline-first priority), isolated app-private `lyrics_opensubsonic/` SHA-256 cache & opt-in preference (`openSubsonicServerLyricsFallback`, default `OFF`) in `PureBitPreferences` & `OfflineLyricsRepository`, wired Audio Engine toggle + manual "Fetch Lyrics from Server" & "Clear Cached Server Lyrics" controls in Now Playing inline lyrics, Track Options menu, and Full-Screen Cinema Lyrics, and verified via `compile_applet` + `OpenSubsonicLyricsMapperTest` + 60/60 passing tests. |

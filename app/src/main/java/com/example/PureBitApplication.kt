@@ -120,10 +120,15 @@ class PureBitApplication : Application(), ImageLoaderFactory {
         downloadManagerController = DownloadManagerController(this, repository)
         googleDriveAuthManager = GoogleDriveAuthManager(this, okHttpClient)
         googleDriveVaultClient = GoogleDriveVaultClient(okHttpClient)
-        offlineLyricsRepository = OfflineLyricsRepository(this, repository)
-        externalAudioResolver = ExternalAudioResolver(this, repository)
         openSubsonicClient = OpenSubsonicClient(okHttpClient)
         openSubsonicSyncEngine = OpenSubsonicSyncEngine(openSubsonicClient, repository)
+        offlineLyricsRepository = OfflineLyricsRepository(
+            context = this,
+            pureBitRepository = repository,
+            openSubsonicClient = openSubsonicClient,
+            preferences = preferences
+        )
+        externalAudioResolver = ExternalAudioResolver(this, repository)
 
         // Attach lock-free live audio engine snapshot to crash & diagnostic reports
         CrashReportManager.registerLiveContextProvider {

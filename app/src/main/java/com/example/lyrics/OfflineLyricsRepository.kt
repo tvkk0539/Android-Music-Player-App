@@ -9,54 +9,80 @@ import com.example.data.local.SourceType
 import com.example.data.local.TrackEntity
 import com.example.data.local.TrackOrigin
 import com.example.data.local.TrackWithDownload
+import com.example.data.prefs.PureBitPreferences
 import com.example.data.repo.PureBitRepository
 import com.example.data.vault.TrackMetadataNormalizer
+import com.example.source.opensubsonic.OpenSubsonicAuthSigner
+import com.example.source.opensubsonic.OpenSubsonicClient
+import com.example.source.opensubsonic.OpenSubsonicDownloadResolver
+import com.example.source.opensubsonic.OpenSubsonicLyricsMapper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
+import java.security.MessageDigest
 import java.util.Locale
 
 data class LyricsResolutionResult(
     val document: LyricsDocument? = null,
-    val hasAttachedLyrics: Boolean = false
+    val hasAttachedLyrics: Boolean = false,
+    val hasServerCachedLyrics: Boolean = false
 )
 
 /**
- * 100% offline lyrics repository with deterministic 3-tier resolution and thread-safe LRU caching:
+ * Offline-first lyrics repository with deterministic 4-tier resolution and thread-safe LRU caching:
  * 1. Manual SAF Attachment (`filesDir/lyrics_attached/<portableSignature>.(ttml|lrc|txt)`)
  * 2. Sibling SAF Folder Sidecar (`.ttml` > `.xml` > `.lrc` > `.txt` matching the audio filename stem)
  * 3. Embedded Audio Tags (FLAC Vorbis Comment, MP3/AIFF ID3v2 SYLT/USLT/TXXX, M4A/ALAC ©lyr)
+ * 4. Optional OpenSubsonic Server Cache (`filesDir/lyrics_opensubsonic/<trackIdHash>.(lrc|txt)`)
  *
- * Strictly zero network requests — cloud tracks only read embedded tags if an offline cached
- * file exists locally (or if the user manually attaches a `.ttml`/`.lrc` file).
+ * Strictly zero automatic network calls by default: remote OpenSubsonic server lyrics are ONLY
+ * queried when the user explicitly taps "Fetch Lyrics from Server" or enables the opt-in
+ * server lyrics fallback toggle in Audio Engine settings — and never overwrite Tiers 1–3.
  */
 class OfflineLyricsRepository(
     private val context: Context,
-    private val pureBitRepository: PureBitRepository
+    private val pureBitRepository: PureBitRepository,
+    private val openSubsonicClient: OpenSubsonicClient? = null,
+    private val preferences: PureBitPreferences? = null
 ) {
 
     private val attachDir = File(context.filesDir, "lyrics_attached")
+    private val serverCacheDir = File(context.filesDir, "lyrics_opensubsonic")
     private val cacheLock = Any()
     private val memoryCache = LruCache<String, LyricsResolutionResult>(CACHE_CAPACITY)
 
     suspend fun resolveLyrics(
         trackWithDownload: TrackWithDownload,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        allowServerFallback: Boolean = false
     ): LyricsResolutionResult = withContext(Dispatchers.IO) {
         val track = trackWithDownload.track
         if (!forceRefresh) {
             synchronized(cacheLock) {
-                memoryCache.get(track.id)?.let { return@withContext it }
+                val cached = memoryCache.get(track.id)
+                if (cached != null) {
+                    // If the user just enabled opt-in fallback and previous cached state had no lyrics,
+                    // allow one live check rather than serving a stale empty result.
+                    if (cached.document != null || !allowServerFallback || !OpenSubsonicDownloadResolver.isOpenSubsonicTrack(track)) {
+                        return@withContext cached
+                    }
+                }
             }
         }
 
-        // Tier 1: Manual SAF Attachment
+        val hasServerCache = hasServerCachedLyrics(track)
+
+        // Tier 1: Manual SAF Attachment (always highest priority)
         val attached = loadAttachedLyrics(track)
         if (attached != null) {
-            val result = LyricsResolutionResult(document = attached, hasAttachedLyrics = true)
+            val result = LyricsResolutionResult(
+                document = attached,
+                hasAttachedLyrics = true,
+                hasServerCachedLyrics = hasServerCache
+            )
             cachePut(track.id, result)
             return@withContext result
         }
@@ -64,16 +90,111 @@ class OfflineLyricsRepository(
         // Tier 2: Sibling SAF Folder Sidecar (.ttml > .xml > .lrc > .txt)
         val sidecar = loadSidecarLyrics(track)
         if (sidecar != null) {
-            val result = LyricsResolutionResult(document = sidecar, hasAttachedLyrics = false)
+            val result = LyricsResolutionResult(
+                document = sidecar,
+                hasAttachedLyrics = false,
+                hasServerCachedLyrics = hasServerCache
+            )
             cachePut(track.id, result)
             return@withContext result
         }
 
         // Tier 3: Embedded Audio File Tags (100% offline local or downloaded cache file)
         val embedded = loadEmbeddedLyrics(trackWithDownload)
-        val result = LyricsResolutionResult(document = embedded, hasAttachedLyrics = false)
-        cachePut(track.id, result)
-        return@withContext result
+        if (embedded != null) {
+            val result = LyricsResolutionResult(
+                document = embedded,
+                hasAttachedLyrics = false,
+                hasServerCachedLyrics = hasServerCache
+            )
+            cachePut(track.id, result)
+            return@withContext result
+        }
+
+        // Tier 4A: Previously fetched app-private OpenSubsonic server lyrics cache (100% offline)
+        val cachedServer = loadServerCachedLyrics(track)
+        if (cachedServer != null) {
+            val result = LyricsResolutionResult(
+                document = cachedServer,
+                hasAttachedLyrics = false,
+                hasServerCachedLyrics = true
+            )
+            cachePut(track.id, result)
+            return@withContext result
+        }
+
+        // Tier 4B: Strictly Opt-In OpenSubsonic Server Fallback (OFF by default)
+        if (allowServerFallback && OpenSubsonicDownloadResolver.isOpenSubsonicTrack(track)) {
+            val fetched = fetchAndCacheServerLyricsInternal(track).getOrNull()
+            if (fetched != null) {
+                val result = LyricsResolutionResult(
+                    document = fetched,
+                    hasAttachedLyrics = false,
+                    hasServerCachedLyrics = true
+                )
+                cachePut(track.id, result)
+                return@withContext result
+            }
+        }
+
+        val emptyResult = LyricsResolutionResult(
+            document = null,
+            hasAttachedLyrics = false,
+            hasServerCachedLyrics = false
+        )
+        cachePut(track.id, emptyResult)
+        return@withContext emptyResult
+    }
+
+    /**
+     * Explicit user-triggered fetch of lyrics from the track's OpenSubsonic server.
+     *
+     * Protects Tiers 1–3 unconditionally: if attached, sidecar, or embedded lyrics already exist,
+     * they are never overwritten. Fetched lyrics are cached offline in app-private storage.
+     */
+    suspend fun fetchOpenSubsonicLyricsOnDemand(
+        trackWithDownload: TrackWithDownload
+    ): Result<LyricsDocument> = withContext(Dispatchers.IO) {
+        val track = trackWithDownload.track
+        if (!OpenSubsonicDownloadResolver.isOpenSubsonicTrack(track)) {
+            return@withContext Result.failure(
+                IllegalStateException("Server lyrics are only available for OpenSubsonic tracks.")
+            )
+        }
+
+        // Strict offline-first guard: never overwrite Tiers 1–3
+        val existingOffline = loadAttachedLyrics(track)
+            ?: loadSidecarLyrics(track)
+            ?: loadEmbeddedLyrics(trackWithDownload)
+        if (existingOffline != null) {
+            return@withContext Result.failure(
+                IllegalStateException("Offline lyrics (${existingOffline.sourceType.label}) are already active for this track.")
+            )
+        }
+
+        val fetchedResult = fetchAndCacheServerLyricsInternal(track)
+        fetchedResult.onSuccess { doc ->
+            cachePut(
+                track.id,
+                LyricsResolutionResult(
+                    document = doc,
+                    hasAttachedLyrics = false,
+                    hasServerCachedLyrics = true
+                )
+            )
+        }
+        fetchedResult
+    }
+
+    suspend fun clearServerCachedLyrics(track: TrackEntity): Boolean = withContext(Dispatchers.IO) {
+        val removed = deleteServerCachedFilesForKey(serverCacheKeyForTrack(track))
+        invalidateCache(track.id)
+        removed
+    }
+
+    fun hasServerCachedLyrics(track: TrackEntity): Boolean {
+        val key = serverCacheKeyForTrack(track)
+        return SERVER_CACHE_EXTENSIONS.any { ext -> File(serverCacheDir, "$key.$ext").exists() }
     }
 
     suspend fun attachLyricsFromUri(track: TrackEntity, uri: Uri): Result<LyricsDocument> =
@@ -122,7 +243,14 @@ class OfflineLyricsRepository(
                     sourceType = LyricsSourceType.ATTACHED_FILE,
                     sourceDetail = "Attached .${canonicalExt.uppercase(Locale.US)}"
                 )
-                cachePut(track.id, LyricsResolutionResult(document = finalDoc, hasAttachedLyrics = true))
+                cachePut(
+                    track.id,
+                    LyricsResolutionResult(
+                        document = finalDoc,
+                        hasAttachedLyrics = true,
+                        hasServerCachedLyrics = hasServerCachedLyrics(track)
+                    )
+                )
                 finalDoc
             }
         }
@@ -316,6 +444,104 @@ class OfflineLyricsRepository(
     }
 
     // -------------------------------------------------------------------------
+    // Tier 4: Optional OpenSubsonic Server Lyrics Cache (App-Private Storage)
+    // -------------------------------------------------------------------------
+
+    private suspend fun fetchAndCacheServerLyricsInternal(track: TrackEntity): Result<LyricsDocument> {
+        val client = openSubsonicClient
+            ?: return Result.failure(IllegalStateException("OpenSubsonic client is unavailable."))
+        val prefs = preferences
+            ?: return Result.failure(IllegalStateException("OpenSubsonic credentials store is unavailable."))
+
+        return runCatching {
+            val songId = OpenSubsonicAuthSigner.extractSongIdFromUrl(track.streamUri)
+                ?: error("Could not identify OpenSubsonic song ID for this track.")
+
+            if (!prefs.isAuthCacheLoaded) {
+                prefs.preloadAuthCache()
+            }
+
+            val source = pureBitRepository.getSourceById(track.sourceId)
+            val baseUrl = source?.rootUri?.takeIf { it.isNotBlank() }
+                ?: OpenSubsonicAuthSigner.normalizeBaseUrl(track.streamUri)
+            val credentials = prefs.getCachedOpenSubsonicCredentialsByBaseUrl(baseUrl)
+                ?: error("OpenSubsonic server credentials are missing. Reconnect the server in Sources.")
+
+            val payload = client.fetchLyricsBySongId(
+                credentials = credentials,
+                songId = songId,
+                artist = track.artist,
+                title = track.title
+            ) ?: error("No lyrics available on server for '${track.title}'.")
+
+            val sourceLabel = source?.name?.trim()?.takeIf { it.isNotEmpty() } ?: "OpenSubsonic Server"
+            val doc = OpenSubsonicLyricsMapper.mapToLyricsDocument(
+                payload = payload,
+                sourceDetail = sourceLabel
+            ) ?: error("Server returned empty lyrics for '${track.title}'.")
+
+            persistServerCachedLyrics(track, doc)
+            doc
+        }
+    }
+
+    private fun loadServerCachedLyrics(track: TrackEntity): LyricsDocument? {
+        if (!serverCacheDir.exists()) return null
+        val key = serverCacheKeyForTrack(track)
+        for (ext in SERVER_CACHE_EXTENSIONS) {
+            val file = File(serverCacheDir, "$key.$ext")
+            if (!file.exists() || !file.isFile || file.length() > MAX_LYRICS_FILE_BYTES) continue
+            val rawText = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: continue
+            val parsed = LyricsParserEngine.parseAuto(
+                rawText = rawText,
+                sourceType = LyricsSourceType.SERVER_CACHE,
+                sourceDetail = "OpenSubsonic Server (Cached)",
+                fileExtensionHint = ext
+            )
+            if (parsed != null) return parsed
+        }
+        return null
+    }
+
+    private fun persistServerCachedLyrics(track: TrackEntity, document: LyricsDocument) {
+        val (ext, serialized) = OpenSubsonicLyricsMapper.serializeForOfflineCache(document)
+        if (serialized.isBlank()) return
+        if (!serverCacheDir.exists()) serverCacheDir.mkdirs()
+
+        val key = serverCacheKeyForTrack(track)
+        deleteServerCachedFilesForKey(key)
+
+        val targetFile = File(serverCacheDir, "$key.$ext")
+        val tempFile = File(serverCacheDir, "$key.$ext.tmp")
+        tempFile.writeText(serialized, Charsets.UTF_8)
+        if (!tempFile.renameTo(targetFile)) {
+            tempFile.copyTo(targetFile, overwrite = true)
+            tempFile.delete()
+        }
+    }
+
+    private fun deleteServerCachedFilesForKey(key: String): Boolean {
+        var deletedAny = false
+        for (ext in SERVER_CACHE_EXTENSIONS) {
+            val f = File(serverCacheDir, "$key.$ext")
+            if (f.exists() && f.delete()) {
+                deletedAny = true
+            }
+        }
+        return deletedAny
+    }
+
+    /**
+     * Generates a strictly safe lowercase SHA-256 hex filename stem (`[0-9a-f]{64}`) indexed by
+     * `track.id` so cached OpenSubsonic server lyrics stay isolated from attached user files.
+     */
+    private fun serverCacheKeyForTrack(track: TrackEntity): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(track.id.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(Locale.US, it) }
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
@@ -377,5 +603,6 @@ class OfflineLyricsRepository(
         private const val MAX_LYRICS_FILE_BYTES = 5 * 1024 * 1024 // 5 MB safety cap
         private val ATTACH_EXTENSIONS = listOf("ttml", "lrc", "txt")
         private val SIDECAR_PRIORITY = listOf("ttml", "xml", "lrc", "txt")
+        private val SERVER_CACHE_EXTENSIONS = listOf("lrc", "txt")
     }
 }

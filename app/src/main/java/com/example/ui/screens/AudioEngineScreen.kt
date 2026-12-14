@@ -293,6 +293,32 @@ fun AudioEngineScreen(
                 }
             }
 
+            // Strictly Optional OpenSubsonic Server Lyrics Fallback (OFF by default)
+            item(key = "audio_opensubsonic_lyrics") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.audio_opensubsonic_lyrics_section),
+                        style = MonoSpecStyle,
+                        color = ext.mutedText,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, ext.hairlineBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        AudioToggleRow(
+                            title = stringResource(R.string.audio_opensubsonic_lyrics_title),
+                            subtitle = stringResource(R.string.audio_opensubsonic_lyrics_subtitle),
+                            checked = settings.openSubsonicServerLyricsFallback,
+                            testTag = "toggle_opensubsonic_lyrics_fallback",
+                            onCheckedChange = { viewModel.setOpenSubsonicServerLyricsFallback(it) }
+                        )
+                    }
+                }
+            }
+
             // Streaming Buffer Profile Selector
             item(key = "audio_buffer_profiles") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
