@@ -61,4 +61,14 @@
     <string name="lyrics_attach_action">Attach .ttml / .lrc Lyrics</string>
     <string name="lyrics_replace_action">Replace Attached Lyrics</string>
     <string name="lyrics_clear_action">Clear Attached Lyrics</string>
+
+    <!-- Track Details Sheet -->
+    <string name="cd_track_details">View full track details</string>
+    <string name="cd_offline_ready">Available offline</string>
+    <string name="cd_copy_track_details">Copy track details</string>
+    <string name="track_details_eyebrow">TRACK DETAILS</string>
+    <string name="track_details_metadata_section">METADATA &amp; CREDITS</string>
+    <string name="track_details_specs_section">AUDIO SPECIFICATION</string>
+    <string name="track_details_source_section">SOURCE &amp; PLAYBACK</string>
+    <string name="track_details_inspect_signal_path">Inspect Full Signal Path</string>
 </resources>

@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -250,9 +251,11 @@ fun FullNowPlayingOverlay(
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var showInlineLyrics by remember { mutableStateOf(false) }
     var isInlineExpanded by remember { mutableStateOf(false) }
+    var showTrackDetailsSheet by remember { mutableStateOf(false) }
 
     BackHandler {
         when {
+            showTrackDetailsSheet -> showTrackDetailsSheet = false
             isInlineExpanded -> isInlineExpanded = false
             showInlineLyrics -> showInlineLyrics = false
             else -> onCollapse()
@@ -399,7 +402,7 @@ fun FullNowPlayingOverlay(
             Spacer(modifier = Modifier.height(14.dp))
 
             // Dedicated Action & Passive Status Row:
-            // Left = Cloud Download / Offline slot | Center = Lyrics Pill | Right = Vault + Fav badges + 3-dot Menu
+            // Left = Track Details Info (+ compact Cloud Download/Offline icon) | Center = Lyrics Pill | Right = Vault + Fav badges + 3-dot Menu
             val showLeftCloudSlot = track.sourceType == TrackOrigin.CLOUD
             Box(
                 modifier = Modifier
@@ -407,36 +410,50 @@ fun FullNowPlayingOverlay(
                     .heightIn(min = 48.dp)
             ) {
 
-                // Left Slot: Cloud Download action / Offline Ready badge
-                if (showLeftCloudSlot) {
-                    Row(
-                        modifier = Modifier.align(Alignment.CenterStart),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                // Left Slot: Compact Track Details Info button + optional icon-only Cloud Download / Offline indicator
+                Row(
+                    modifier = Modifier.align(Alignment.CenterStart),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        onClick = { showTrackDetailsSheet = true },
+                        color = if (showTrackDetailsSheet) ext.hiResGoldContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        shape = CircleShape,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (showTrackDetailsSheet) ext.hiResGold.copy(alpha = 0.75f) else ext.hairlineBorder
+                        ),
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("now_playing_track_details_btn")
                     ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Info,
+                                contentDescription = stringResource(R.string.cd_track_details),
+                                tint = if (showTrackDetailsSheet) ext.hiResGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    if (showLeftCloudSlot) {
                         if (current.isOfflineReady || playback.playingFromOfflineCache) {
                             Surface(
                                 color = ext.verifiedEmeraldContainer,
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, ext.verifiedEmerald.copy(alpha = 0.5f)),
-                                modifier = Modifier.testTag("now_playing_offline_badge")
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, ext.verifiedEmerald.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .testTag("now_playing_offline_badge")
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
+                                Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Filled.DownloadDone,
-                                        contentDescription = null,
+                                        contentDescription = stringResource(R.string.cd_offline_ready),
                                         tint = ext.verifiedEmerald,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = "OFFLINE",
-                                        style = MonoSpecStyle,
-                                        color = ext.verifiedEmerald,
-                                        maxLines = 1
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
                             }
@@ -444,28 +461,18 @@ fun FullNowPlayingOverlay(
                             Surface(
                                 onClick = onDownloadClick,
                                 color = MaterialTheme.colorScheme.surface,
-                                shape = RoundedCornerShape(999.dp),
+                                shape = CircleShape,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
                                 modifier = Modifier
-                                    .heightIn(min = 36.dp)
+                                    .size(38.dp)
                                     .testTag("now_playing_download_btn")
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
+                                Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Outlined.DownloadForOffline,
                                         contentDescription = stringResource(R.string.cd_download),
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = "Save",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 1
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -989,6 +996,18 @@ fun FullNowPlayingOverlay(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+        }
+
+        if (showTrackDetailsSheet) {
+            TrackDetailsBottomSheet(
+                current = current,
+                playback = playback,
+                signalPath = signalPath,
+                lyricsState = lyricsState,
+                isInVault = isInVault,
+                onInspectSignalPath = onOpenSignalPath,
+                onDismiss = { showTrackDetailsSheet = false }
+            )
         }
     }
 }

@@ -1,0 +1,564 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BookmarkAdded
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.audio.PlaybackUiState
+import com.example.audio.SignalPathState
+import com.example.data.local.TrackEntity
+import com.example.data.local.TrackOrigin
+import com.example.data.local.TrackWithDownload
+import com.example.source.ExternalAudioResolver
+import com.example.ui.LyricsUiState
+import com.example.ui.components.AlbumArtwork
+import com.example.ui.components.AudioSpecBadge
+import com.example.ui.components.formatDuration
+import com.example.ui.components.formatFileSize
+import com.example.ui.theme.LocalPureBitColors
+import com.example.ui.theme.MonoSpecStyle
+import kotlinx.coroutines.delay
+import java.util.Locale
+
+/**
+ * Editorial Full Track Details Bottom Sheet for PureBit Now Playing.
+ *
+ * Displays untruncated, selectable metadata (ideal for classical movements, multi-artist
+ * soundtracks, and archival releases), audiophile codec/resolution telemetry, source/offline
+ * state, and lyrics availability — with one-tap copy and direct Signal Path drill-down.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun TrackDetailsBottomSheet(
+    current: TrackWithDownload,
+    playback: PlaybackUiState,
+    signalPath: SignalPathState,
+    lyricsState: LyricsUiState,
+    isInVault: Boolean,
+    onInspectSignalPath: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val track = current.track
+    val ext = LocalPureBitColors.current
+    val clipboard = LocalClipboardManager.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isExternal = ExternalAudioResolver.isTransientExternalTrack(track)
+    val effectiveDurationMs = playback.durationMs.takeIf { it > 0L } ?: track.durationMs
+
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1_800L)
+            copied = false
+        }
+    }
+
+    val channelLabel = when (track.channels) {
+        1 -> "1.0 Mono"
+        2 -> "2.0 Stereo"
+        6 -> "5.1 Surround"
+        8 -> "7.1 Surround"
+        in 3..16 -> "${track.channels}ch Multi-channel"
+        else -> "Stereo"
+    }
+
+    val resolutionValue = buildString {
+        if (track.bitDepth > 0) append("${track.bitDepth}-bit")
+        if (track.sampleRateHz > 0) {
+            if (isNotEmpty()) append(" / ")
+            append(TrackEntity.formatSampleRateKhz(track.sampleRateHz))
+        }
+        if (isEmpty()) append("Standard PCM")
+    }
+
+    val bitrateValue = if (track.bitrateKbps > 0) {
+        String.format(Locale.US, "%,d kbps", track.bitrateKbps)
+    } else {
+        "Variable / Unreported"
+    }
+
+    val formatTierLabel = when {
+        track.isHiRes -> "${track.codec.uppercase(Locale.US)} · Hi-Res"
+        track.isLossless -> "${track.codec.uppercase(Locale.US)} · Lossless"
+        else -> track.codec.uppercase(Locale.US)
+    }
+
+    val originLabel = when {
+        isExternal -> "External File (Open with PureBit)"
+        track.sourceType == TrackOrigin.CLOUD -> "Personal Cloud (WebDAV / Stream)"
+        else -> "Local Lossless Library"
+    }
+
+    val deliveryLabel = when {
+        playback.playingFromOfflineCache -> "Playing from Offline Cache"
+        current.isOfflineReady -> "Downloaded Offline"
+        track.sourceType == TrackOrigin.CLOUD -> "Streaming Over Network"
+        else -> "Direct On-Device Read"
+    }
+
+    val lyricsLabel = when {
+        lyricsState.document != null -> {
+            val doc = lyricsState.document
+            "${doc.syncMode.badgeLabel} · ${doc.sourceType.label}"
+        }
+        lyricsState.isLoading -> "Scanning offline sources…"
+        else -> "No offline lyrics attached"
+    }
+
+    val fileLocationLabel = track.relativePath
+        .takeIf { it.isNotBlank() }
+        ?: track.streamUri
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 6.dp)
+                .navigationBarsPadding()
+                .testTag("track_details_sheet"),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Top Eyebrow + Copy Summary Action
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.track_details_eyebrow),
+                    style = MonoSpecStyle,
+                    color = ext.hiResGold
+                )
+
+                Surface(
+                    onClick = {
+                        val summary = buildTrackDetailsSummary(
+                            track = track,
+                            durationMs = effectiveDurationMs,
+                            resolution = resolutionValue,
+                            bitrate = bitrateValue,
+                            channels = channelLabel,
+                            origin = originLabel,
+                            path = fileLocationLabel
+                        )
+                        clipboard.setText(AnnotatedString(summary))
+                        copied = true
+                    },
+                    color = if (copied) ext.verifiedEmeraldContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (copied) ext.verifiedEmerald.copy(alpha = 0.55f) else ext.hairlineBorder
+                    ),
+                    modifier = Modifier.testTag("track_details_copy_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (copied) Icons.Filled.Check else Icons.Outlined.ContentCopy,
+                            contentDescription = stringResource(R.string.cd_copy_track_details),
+                            tint = if (copied) ext.verifiedEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (copied) "Copied" else "Copy Info",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (copied) ext.verifiedEmerald else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
+            // Hero Header: Artwork + Full Untruncated Title + Badges
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                AlbumArtwork(
+                    artworkPath = track.artworkPath,
+                    modifier = Modifier.size(68.dp),
+                    cornerRadius = 10.dp
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = track.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AudioSpecBadge(
+                            label = if (track.isHiRes) "HI-RES" else track.codec,
+                            isHiRes = track.isHiRes,
+                            isLossless = track.isLossless
+                        )
+                        if (isInVault) {
+                            DetailsStatusChip(
+                                label = "VAULT",
+                                icon = Icons.Filled.BookmarkAdded,
+                                containerColor = ext.hiResGoldContainer,
+                                contentColor = ext.hiResGold
+                            )
+                        }
+                        if (current.isOfflineReady || playback.playingFromOfflineCache) {
+                            DetailsStatusChip(
+                                label = "OFFLINE",
+                                icon = Icons.Filled.DownloadDone,
+                                containerColor = ext.verifiedEmeraldContainer,
+                                contentColor = ext.verifiedEmerald
+                            )
+                        }
+                        if (isExternal) {
+                            DetailsStatusChip(
+                                label = "EXTERNAL",
+                                icon = null,
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Section 1: Full Untruncated Metadata & Credits (Selectable)
+            DetailsSectionHeader(title = stringResource(R.string.track_details_metadata_section))
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, ext.hairlineBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                SelectionContainer {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        MetadataFieldRow(label = "TITLE", value = track.title)
+                        HorizontalDivider(color = ext.hairlineBorder)
+                        MetadataFieldRow(label = "ARTIST", value = track.artist.ifBlank { "Unknown Artist" })
+                        HorizontalDivider(color = ext.hairlineBorder)
+                        MetadataFieldRow(label = "ALBUM", value = track.album.ifBlank { "Unknown Album" })
+
+                        if (track.albumArtist.isNotBlank() &&
+                            !track.albumArtist.equals(track.artist, ignoreCase = true)
+                        ) {
+                            HorizontalDivider(color = ext.hairlineBorder)
+                            MetadataFieldRow(label = "ALBUM ARTIST", value = track.albumArtist)
+                        }
+
+                        if (track.genre.isNotBlank()) {
+                            HorizontalDivider(color = ext.hairlineBorder)
+                            MetadataFieldRow(label = "GENRE", value = track.genre)
+                        }
+
+                        val catalogParts = buildList {
+                            if (track.year > 0) add("Year ${track.year}")
+                            if (track.trackNumber > 0) {
+                                val discPart = if (track.discNumber > 1) " · Disc ${track.discNumber}" else ""
+                                add("Track ${track.trackNumber}$discPart")
+                            }
+                            if (effectiveDurationMs > 0L) add(formatDuration(effectiveDurationMs))
+                        }
+                        if (catalogParts.isNotEmpty()) {
+                            HorizontalDivider(color = ext.hairlineBorder)
+                            MetadataFieldRow(
+                                label = "RELEASE & LENGTH",
+                                value = catalogParts.joinToString("  ·  ")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Section 2: Audiophile Technical Telemetry Grid (2x2)
+            DetailsSectionHeader(title = stringResource(R.string.track_details_specs_section))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SpecMetricTile(
+                        label = "FORMAT",
+                        value = formatTierLabel,
+                        accent = if (track.isHiRes) ext.hiResGold else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SpecMetricTile(
+                        label = "RESOLUTION",
+                        value = resolutionValue,
+                        accent = if (track.isHiRes) ext.hiResGold else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SpecMetricTile(
+                        label = "BITRATE",
+                        value = bitrateValue,
+                        accent = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SpecMetricTile(
+                        label = "CHANNELS & SIZE",
+                        value = if (track.fileSizeBytes > 0L) {
+                            "$channelLabel · ${formatFileSize(track.fileSizeBytes)}"
+                        } else {
+                            channelLabel
+                        },
+                        accent = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // Section 3: Source, Playback & File Location
+            DetailsSectionHeader(title = stringResource(R.string.track_details_source_section))
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, ext.hairlineBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                SelectionContainer {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        MetadataFieldRow(label = "ORIGIN", value = originLabel)
+                        HorizontalDivider(color = ext.hairlineBorder)
+                        MetadataFieldRow(label = "DELIVERY", value = deliveryLabel)
+                        HorizontalDivider(color = ext.hairlineBorder)
+                        MetadataFieldRow(
+                            label = "OUTPUT ROUTE",
+                            value = "${signalPath.outputDeviceName} (${signalPath.bitPerfectStatus.label})"
+                        )
+                        HorizontalDivider(color = ext.hairlineBorder)
+                        MetadataFieldRow(label = "LYRICS", value = lyricsLabel)
+                        HorizontalDivider(color = ext.hairlineBorder)
+                        MetadataFieldRow(
+                            label = if (isExternal) "FILE / URI" else "FILE PATH",
+                            value = fileLocationLabel
+                        )
+                    }
+                }
+            }
+
+            // Direct Link to PureBit's Full 4-Stage Signal Path Inspector
+            OutlinedButton(
+                onClick = {
+                    onDismiss()
+                    onInspectSignalPath()
+                },
+                border = BorderStroke(1.dp, ext.hairlineBorder),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("track_details_signal_path_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.GraphicEq,
+                    contentDescription = null,
+                    tint = ext.hiResGold,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.track_details_inspect_signal_path),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun DetailsSectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MonoSpecStyle,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 2.dp)
+    )
+}
+
+@Composable
+private fun MetadataFieldRow(
+    label: String,
+    value: String
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+            text = label,
+            style = MonoSpecStyle,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+@Composable
+private fun SpecMetricTile(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalPureBitColors.current
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, ext.hairlineBorder),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = label,
+                style = MonoSpecStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = accent
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailsStatusChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    containerColor: Color,
+    contentColor: Color
+) {
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(4.dp),
+        border = BorderStroke(0.75.dp, contentColor.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(11.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MonoSpecStyle,
+                color = contentColor
+            )
+        }
+    }
+}
+
+private fun buildTrackDetailsSummary(
+    track: TrackEntity,
+    durationMs: Long,
+    resolution: String,
+    bitrate: String,
+    channels: String,
+    origin: String,
+    path: String
+): String = buildString {
+    appendLine("Title: ${track.title}")
+    appendLine("Artist: ${track.artist}")
+    appendLine("Album: ${track.album}")
+    if (track.albumArtist.isNotBlank() && !track.albumArtist.equals(track.artist, ignoreCase = true)) {
+        appendLine("Album Artist: ${track.albumArtist}")
+    }
+    if (track.genre.isNotBlank()) appendLine("Genre: ${track.genre}")
+    if (track.year > 0) appendLine("Year: ${track.year}")
+    if (track.trackNumber > 0) appendLine("Track: ${track.trackNumber}")
+    if (durationMs > 0L) appendLine("Duration: ${formatDuration(durationMs)}")
+    appendLine("Format: ${track.codec.uppercase(Locale.US)} · $resolution · $bitrate · $channels")
+    if (track.fileSizeBytes > 0L) appendLine("Size: ${formatFileSize(track.fileSizeBytes)}")
+    appendLine("Source: $origin")
+    append("Path: $path")
+}
