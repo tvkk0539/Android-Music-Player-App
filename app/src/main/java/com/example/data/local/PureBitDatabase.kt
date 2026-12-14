@@ -18,7 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlaybackQueueItemEntity::class,
         VaultTrackLinkEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class PureBitDatabase : RoomDatabase() {
@@ -81,6 +81,27 @@ abstract class PureBitDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive upgrade from v3 → v4.
+         * Adds 11 nullable ReplayGain & Neon Archive acoustic forensics columns to `tracks`
+         * while preserving 100% of existing sources, tracks, downloads, playlists, sessions, and Vault links.
+         */
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `rg_track_gain` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `rg_track_peak` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `rg_album_gain` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `rg_album_peak` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `forensics_mastering_grade` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `forensics_dr_score` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `forensics_lufs` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `forensics_true_peak_dbtp` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `forensics_transcode_verdict` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `forensics_authenticity_badge` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `forensics_nyquist_khz` REAL DEFAULT NULL")
+            }
+        }
+
         fun getInstance(context: Context): PureBitDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -88,7 +109,7 @@ abstract class PureBitDatabase : RoomDatabase() {
                     PureBitDatabase::class.java,
                     "purebit_library.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

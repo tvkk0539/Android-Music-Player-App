@@ -74,6 +74,8 @@
     <string name="track_details_metadata_section">METADATA &amp; CREDITS</string>
     <string name="track_details_catalog_section">RELEASE &amp; CATALOG</string>
     <string name="track_details_specs_section">AUDIO SPECIFICATION</string>
+    <string name="track_details_forensics_section">NEON ARCHIVE FORENSICS</string>
+    <string name="track_details_replaygain_section">REPLAYGAIN LOUDNESS</string>
     <string name="track_details_source_section">SOURCE &amp; PLAYBACK</string>
     <string name="track_details_inspect_signal_path">Inspect Full Signal Path</string>
 
@@ -150,7 +152,7 @@
     <string name="system_stat_cloud">CLOUD</string>
     <string name="system_rescan_all">Rescan All Local &amp; Cloud Sources</string>
     <string name="system_about_section">PUREBIT ARCHITECTURE &amp; RUNTIME</string>
-    <string name="system_about_dual_db">Dual-Database Isolation: Local Index (v3) · Portable Vault (v2)</string>
+    <string name="system_about_dual_db">Dual-Database Isolation: Local Index (v4) · Portable Vault (v2)</string>
     <string name="system_bit_perfect_os_ready">Android 14+ Bit-Perfect HAL Ready</string>
     <string name="system_standard_os_hal">Standard Android Audio HAL</string>
 

@@ -1,6 +1,6 @@
 # PureBit Neon Archive OpenSubsonic Bridge Upgrades — Architecture Blueprint
 
-> **Status:** In Progress (2 of 4 Phases Complete)  
+> **Status:** In Progress (3 of 4 Phases Complete)  
 > **Owner:** PureBit Architecture  
 > **Charter:** Governed by root `/AGENTS.md`  
 > **Builds On:** `/docs/OPENSUBSONIC_BLUEPRINT.md` (5/5 Phases Complete)  
@@ -149,11 +149,11 @@
 - **Verification Gate:** `compile_applet` + `./gradlew :app:testDebugUnitTest --tests "com.example.OpenSubsonic*"` pass cleanly.
 
 ### Phase 3 — Optional `replayGain` & `neonForensics` Support (`purebit_library.db` v4 + `TrackDetailsSheet`)
-- [ ] Add `OpenSubsonicReplayGain` and `NeonForensicsMetadata` to `OpenSubsonicModels.kt` and attach nullable defaulted properties to `OpenSubsonicSong`.
-- [ ] Parse `replayGain` and `neonForensics` safely in `OpenSubsonicJsonParser.parseSongObject` (finite-number checks, null/absent safe so standard Navidrome/Gonic/Subsonic payloads remain untouched).
-- [ ] Add the 11 nullable columns to `TrackEntity`, bump `PureBitDatabase` to `version = 4`, register non-destructive `MIGRATION_3_4`, and map fields in `OpenSubsonicTrackMapper.mapSongToTrackEntity` (confirming `purebit_vault.db` v2 stays untouched).
-- [ ] Update `TrackDetailsSheet.kt` (and `strings.xml`) to render conditional editorial **Neon Archive Forensics** & **ReplayGain Loudness** grids, hero authenticity/grade status chip, and `"Copy Info"` lines only when present on the track.
-- [ ] Add JVM unit tests verifying Neon Archive song parsing (full & partial payloads), standard Subsonic/Navidrome null safety, `OpenSubsonicTrackMapper` mapping, and `TrackDetailsSheet` formatting helpers.
+- [x] Add `OpenSubsonicReplayGain` and `NeonForensicsMetadata` to `OpenSubsonicModels.kt` and attach nullable defaulted properties to `OpenSubsonicSong`.
+- [x] Parse `replayGain` and `neonForensics` safely in `OpenSubsonicJsonParser.parseSongObject` (finite-number checks, null/absent safe so standard Navidrome/Gonic/Subsonic payloads remain untouched).
+- [x] Add the 11 nullable columns to `TrackEntity`, bump `PureBitDatabase` to `version = 4`, register non-destructive `MIGRATION_3_4`, and map fields in `OpenSubsonicTrackMapper.mapSongToTrackEntity` (confirming `purebit_vault.db` v2 stays untouched).
+- [x] Update `TrackDetailsSheet.kt` (and `strings.xml`) to render conditional editorial **Neon Archive Forensics** & **ReplayGain Loudness** grids, hero authenticity/grade status chip, and `"Copy Info"` lines only when present on the track.
+- [x] Add JVM unit tests verifying Neon Archive song parsing (full & partial payloads), standard Subsonic/Navidrome null safety, `OpenSubsonicTrackMapper` mapping, and `TrackDetailsSheet` formatting helpers.
 - **Verification Gate:** `compile_applet` + `./gradlew :app:testDebugUnitTest --tests "com.example.OpenSubsonic*"` pass cleanly.
 
 ### Phase 4 — Opt-In Two-Way Star Sync, `[Collection]` Distinction & Final Audit
@@ -173,3 +173,4 @@
 | 2026-12-14 | Blueprint | Draft | Inspected all 8 OpenSubsonic, Preferences, Database, and UI files; designed 4-phase Neon Archive bridge upgrade plan preserving `sourceId`/offline download continuity, Navidrome/Gonic compatibility, `purebit_vault.db` purity, and Bit-Perfect audio invariants. |
 | 2026-12-14 | Phase 1 | Complete | Implemented in-place OpenSubsonic server URL rotation and optional Discovery JSON URL (`{"web_url": "..."}`) resolution: extended `OpenSubsonicCredentials` & backward-compatible `PureBitPreferences` with zero-gap `migrateOpenSubsonicCredentials`, added `OpenSubsonicAuthSigner.rewriteEndpointBaseUrl` & `validateDiscoveryUrl`, `OpenSubsonicJsonParser.parseDiscoveryWebUrl`, unauthenticated 64 KB-capped `OpenSubsonicClient.resolveDiscoveryWebUrl`, explicit SQL `UPDATE` Room transaction preserving `sourceId`, `TrackEntity.id`, offline downloads, playlists, and Vault links, wired `UpdateOpenSubsonicUrlDialog` into `SourcesScreen` and `OpenSubsonicInspectorSheet` plus optional Discovery JSON input in `AddOpenSubsonicDialog`, and verified via `compile_applet` + `OpenSubsonicNeonPhase1Test` + full regression suite. |
 | 2026-12-14 | Phase 2 | Complete | Upgraded `OpenSubsonicClient.fetchViaAlbumList2` to bounded `Semaphore(4)` concurrency on `Dispatchers.IO` with structured `coroutineScope` cancellation, index-ordered `awaitAll()` merging into `LinkedHashMap`, and lock-guarded monotonic `AtomicInteger` progress callbacks; verified via `compile_applet` + `OpenSubsonicNeonPhase2Test` (proving concurrency >1 and <=4, deterministic order under reverse latency, and monotonic progress) + full regression suite. |
+| 2026-12-14 | Phase 3 | Complete | Added optional `replayGain` (`trackGain`, `trackPeak`, `albumGain`, `albumPeak`) and `neonForensics` (`masteringGrade`, `drScore`, `lufs`, `truePeakDbtp`, `transcodeVerdict`, `authenticityBadge`, `nyquistKhz`) parsing in `OpenSubsonicJsonParser`, persisted 11 nullable columns in `purebit_library.db` via non-destructive `MIGRATION_3_4` (leaving `purebit_vault.db` v2 100% untouched), surfaced conditional editorial Forensics & ReplayGain grids, hero chips, and `"Copy Info"` telemetry in `TrackDetailsSheet`, and verified via `compile_applet` + `OpenSubsonicNeonPhase3Test` + full 68-test regression suite. |

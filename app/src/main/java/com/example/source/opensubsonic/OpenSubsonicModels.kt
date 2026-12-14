@@ -76,6 +76,43 @@ data class OpenSubsonicAlbumSummary(
 )
 
 /**
+ * Standard OpenSubsonic `replayGain` loudness & peak telemetry (all fields optional).
+ * Informational telemetry only — PureBit never injects lossy DSP scaling into Bit-Perfect output.
+ */
+data class OpenSubsonicReplayGain(
+    val trackGain: Double? = null,
+    val trackPeak: Double? = null,
+    val albumGain: Double? = null,
+    val albumPeak: Double? = null
+) {
+    val hasAnyValue: Boolean
+        get() = trackGain != null || trackPeak != null || albumGain != null || albumPeak != null
+}
+
+/**
+ * Optional Neon Archive acoustic forensics metadata attached to OpenSubsonic song payloads.
+ * Remains null for standard Navidrome, Gonic, Airsonic, and classic Subsonic servers.
+ */
+data class NeonForensicsMetadata(
+    val masteringGrade: String? = null,
+    val drScore: Double? = null,
+    val lufs: Double? = null,
+    val truePeakDbtp: Double? = null,
+    val transcodeVerdict: String? = null,
+    val authenticityBadge: String? = null,
+    val nyquistKhz: Double? = null
+) {
+    val hasAnyValue: Boolean
+        get() = !masteringGrade.isNullOrBlank() ||
+            drScore != null ||
+            lufs != null ||
+            truePeakDbtp != null ||
+            !transcodeVerdict.isNullOrBlank() ||
+            !authenticityBadge.isNullOrBlank() ||
+            nyquistKhz != null
+}
+
+/**
  * Normalized audiophile track payload parsed from OpenSubsonic / Subsonic JSON.
  */
 data class OpenSubsonicSong(
@@ -99,7 +136,9 @@ data class OpenSubsonicSong(
     val channelCount: Int = 0,
     val coverArtId: String = "",
     val path: String = "",
-    val isStarred: Boolean = false
+    val isStarred: Boolean = false,
+    val replayGain: OpenSubsonicReplayGain? = null,
+    val neonForensics: NeonForensicsMetadata? = null
 )
 
 data class OpenSubsonicDirectoryResult(

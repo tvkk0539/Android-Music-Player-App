@@ -345,6 +345,8 @@ object OpenSubsonicJsonParser {
         val path = obj.optString("path", "").trim()
         val isStarred = obj.has("starred") && !obj.isNull("starred") &&
             obj.optString("starred", "").isNotBlank()
+        val replayGain = parseReplayGain(obj.optJSONObject("replayGain"))
+        val neonForensics = parseNeonForensics(obj.optJSONObject("neonForensics"))
 
         return OpenSubsonicSong(
             id = id,
@@ -367,8 +369,51 @@ object OpenSubsonicJsonParser {
             channelCount = channelCount,
             coverArtId = coverArtId,
             path = path,
-            isStarred = isStarred
+            isStarred = isStarred,
+            replayGain = replayGain,
+            neonForensics = neonForensics
         )
+    }
+
+    private fun parseReplayGain(obj: JSONObject?): OpenSubsonicReplayGain? {
+        if (obj == null) return null
+        val rg = OpenSubsonicReplayGain(
+            trackGain = optFiniteDouble(obj, "trackGain"),
+            trackPeak = optFiniteDouble(obj, "trackPeak"),
+            albumGain = optFiniteDouble(obj, "albumGain"),
+            albumPeak = optFiniteDouble(obj, "albumPeak")
+        )
+        return if (rg.hasAnyValue) rg else null
+    }
+
+    private fun parseNeonForensics(obj: JSONObject?): NeonForensicsMetadata? {
+        if (obj == null) return null
+        val forensics = NeonForensicsMetadata(
+            masteringGrade = optNonBlankString(obj, "masteringGrade"),
+            drScore = optFiniteDouble(obj, "drScore"),
+            lufs = optFiniteDouble(obj, "lufs"),
+            truePeakDbtp = optFiniteDouble(obj, "truePeakDbtp"),
+            transcodeVerdict = optNonBlankString(obj, "transcodeVerdict"),
+            authenticityBadge = optNonBlankString(obj, "authenticityBadge"),
+            nyquistKhz = optFiniteDouble(obj, "nyquistKhz")
+        )
+        return if (forensics.hasAnyValue) forensics else null
+    }
+
+    private fun optFiniteDouble(obj: JSONObject, key: String): Double? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        val raw = obj.opt(key) ?: return null
+        val parsed = when (raw) {
+            is Number -> raw.toDouble()
+            is String -> raw.trim().toDoubleOrNull()
+            else -> null
+        } ?: return null
+        return parsed.takeIf { it.isFinite() }
+    }
+
+    private fun optNonBlankString(obj: JSONObject, key: String): String? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        return obj.optString(key, "").trim().takeIf { it.isNotEmpty() }
     }
 
     private fun optJsonObjects(parent: JSONObject, key: String): List<JSONObject> {

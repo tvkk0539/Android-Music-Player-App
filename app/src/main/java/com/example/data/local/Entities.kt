@@ -84,8 +84,34 @@ data class TrackEntity(
     @ColumnInfo(name = "is_hi_res") val isHiRes: Boolean = false,
     @ColumnInfo(name = "is_favorite") val isFavorite: Boolean = false,
     @ColumnInfo(name = "added_at") val addedAt: Long = System.currentTimeMillis(),
-    @ColumnInfo(name = "modified_at") val modifiedAt: Long = System.currentTimeMillis()
+    @ColumnInfo(name = "modified_at") val modifiedAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(name = "rg_track_gain") val replayGainTrackGainDb: Double? = null,
+    @ColumnInfo(name = "rg_track_peak") val replayGainTrackPeak: Double? = null,
+    @ColumnInfo(name = "rg_album_gain") val replayGainAlbumGainDb: Double? = null,
+    @ColumnInfo(name = "rg_album_peak") val replayGainAlbumPeak: Double? = null,
+    @ColumnInfo(name = "forensics_mastering_grade") val forensicsMasteringGrade: String? = null,
+    @ColumnInfo(name = "forensics_dr_score") val forensicsDrScore: Double? = null,
+    @ColumnInfo(name = "forensics_lufs") val forensicsLufs: Double? = null,
+    @ColumnInfo(name = "forensics_true_peak_dbtp") val forensicsTruePeakDbtp: Double? = null,
+    @ColumnInfo(name = "forensics_transcode_verdict") val forensicsTranscodeVerdict: String? = null,
+    @ColumnInfo(name = "forensics_authenticity_badge") val forensicsAuthenticityBadge: String? = null,
+    @ColumnInfo(name = "forensics_nyquist_khz") val forensicsNyquistKhz: Double? = null
 ) {
+    val hasReplayGain: Boolean
+        get() = replayGainTrackGainDb != null ||
+            replayGainTrackPeak != null ||
+            replayGainAlbumGainDb != null ||
+            replayGainAlbumPeak != null
+
+    val hasNeonForensics: Boolean
+        get() = !forensicsMasteringGrade.isNullOrBlank() ||
+            forensicsDrScore != null ||
+            forensicsLufs != null ||
+            forensicsTruePeakDbtp != null ||
+            !forensicsTranscodeVerdict.isNullOrBlank() ||
+            !forensicsAuthenticityBadge.isNullOrBlank() ||
+            forensicsNyquistKhz != null
+
     val technicalBadge: String
         get() {
             val parts = mutableListOf(codec.uppercase())

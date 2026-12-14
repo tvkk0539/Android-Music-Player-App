@@ -229,7 +229,18 @@ object OpenSubsonicTrackMapper {
             isHiRes = isHiRes,
             isFavorite = prior?.isFavorite ?: false,
             addedAt = prior?.addedAt ?: nowMs,
-            modifiedAt = nowMs
+            modifiedAt = nowMs,
+            replayGainTrackGainDb = song.replayGain?.trackGain,
+            replayGainTrackPeak = song.replayGain?.trackPeak,
+            replayGainAlbumGainDb = song.replayGain?.albumGain,
+            replayGainAlbumPeak = song.replayGain?.albumPeak,
+            forensicsMasteringGrade = song.neonForensics?.masteringGrade?.trim()?.takeIf { it.isNotEmpty() },
+            forensicsDrScore = song.neonForensics?.drScore,
+            forensicsLufs = song.neonForensics?.lufs,
+            forensicsTruePeakDbtp = song.neonForensics?.truePeakDbtp,
+            forensicsTranscodeVerdict = song.neonForensics?.transcodeVerdict?.trim()?.takeIf { it.isNotEmpty() },
+            forensicsAuthenticityBadge = song.neonForensics?.authenticityBadge?.trim()?.takeIf { it.isNotEmpty() },
+            forensicsNyquistKhz = song.neonForensics?.nyquistKhz
         )
     }
 

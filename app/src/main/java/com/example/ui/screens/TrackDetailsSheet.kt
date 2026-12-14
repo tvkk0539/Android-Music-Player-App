@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,9 +25,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -206,8 +209,13 @@ fun TrackDetailsBottomSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter
+        ) {
         Column(
             modifier = Modifier
+                .widthIn(max = 640.dp)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 6.dp)
@@ -330,6 +338,39 @@ fun TrackDetailsBottomSheet(
                             DetailsStatusChip(
                                 label = "OPENSUBSONIC",
                                 icon = Icons.Outlined.Dns,
+                                containerColor = ext.hiResGoldContainer,
+                                contentColor = ext.hiResGold
+                            )
+                        }
+                        val authenticityBadge = track.forensicsAuthenticityBadge?.trim().orEmpty()
+                        if (authenticityBadge.isNotEmpty()) {
+                            val isWarning = isTranscodeWarningVerdict(track.forensicsTranscodeVerdict) ||
+                                isTranscodeWarningVerdict(authenticityBadge)
+                            DetailsStatusChip(
+                                label = authenticityBadge.uppercase(Locale.US),
+                                icon = if (isWarning) Icons.Outlined.WarningAmber else Icons.Filled.Verified,
+                                containerColor = if (isWarning) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    ext.verifiedEmeraldContainer
+                                },
+                                contentColor = if (isWarning) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    ext.verifiedEmerald
+                                }
+                            )
+                        }
+                        val masteringGrade = track.forensicsMasteringGrade?.trim().orEmpty()
+                        if (masteringGrade.isNotEmpty()) {
+                            val chipLabel = if (masteringGrade.contains("grade", ignoreCase = true)) {
+                                masteringGrade.uppercase(Locale.US)
+                            } else {
+                                "GRADE ${masteringGrade.uppercase(Locale.US)}"
+                            }
+                            DetailsStatusChip(
+                                label = chipLabel,
+                                icon = null,
                                 containerColor = ext.hiResGoldContainer,
                                 contentColor = ext.hiResGold
                             )
@@ -488,7 +529,114 @@ fun TrackDetailsBottomSheet(
                 }
             }
 
-            // Section 3: Source, Playback & File Location
+            // Section 3B: Optional Neon Archive Acoustic Forensics (shown only when present)
+            if (track.hasNeonForensics) {
+                val forensicsTiles = buildList<Triple<String, String, Color>> {
+                    val defaultAccent = MaterialTheme.colorScheme.onSurface
+                    track.forensicsMasteringGrade?.trim()?.takeIf { it.isNotEmpty() }?.let { grade ->
+                        add(Triple("MASTERING GRADE", grade, ext.hiResGold))
+                    }
+                    track.forensicsDrScore?.let { dr ->
+                        val drAccent = when {
+                            dr >= 10.0 -> ext.verifiedEmerald
+                            dr >= 7.0 -> ext.hiResGold
+                            else -> MaterialTheme.colorScheme.error
+                        }
+                        add(Triple("DYNAMIC RANGE", formatDrScore(dr), drAccent))
+                    }
+                    track.forensicsLufs?.let { lufs ->
+                        add(Triple("LOUDNESS", formatLufs(lufs), defaultAccent))
+                    }
+                    track.forensicsTruePeakDbtp?.let { tp ->
+                        val peakAccent = if (tp > 0.0) MaterialTheme.colorScheme.error else defaultAccent
+                        add(Triple("TRUE PEAK", formatTruePeakDbtp(tp), peakAccent))
+                    }
+                    track.forensicsNyquistKhz?.let { nyq ->
+                        val nyqAccent = if (nyq >= 22.0) ext.hiResGold else defaultAccent
+                        add(Triple("NYQUIST CEILING", formatNyquistKhz(nyq), nyqAccent))
+                    }
+                    track.forensicsTranscodeVerdict?.trim()?.takeIf { it.isNotEmpty() }?.let { verdict ->
+                        val verdictAccent = if (isTranscodeWarningVerdict(verdict)) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            ext.verifiedEmerald
+                        }
+                        add(Triple("TRANSCODE VERDICT", verdict, verdictAccent))
+                    }
+                    track.forensicsAuthenticityBadge?.trim()?.takeIf { it.isNotEmpty() }?.let { badge ->
+                        val badgeAccent = if (isTranscodeWarningVerdict(badge)) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            ext.verifiedEmerald
+                        }
+                        add(Triple("AUTHENTICITY", badge, badgeAccent))
+                    }
+                }
+
+                if (forensicsTiles.isNotEmpty()) {
+                    DetailsSectionHeader(title = stringResource(R.string.track_details_forensics_section))
+                    SelectionContainer {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.testTag("track_details_forensics_grid")
+                        ) {
+                            forensicsTiles.chunked(2).forEach { rowTiles ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    rowTiles.forEach { (label, value, accent) ->
+                                        SpecMetricTile(
+                                            label = label,
+                                            value = value,
+                                            accent = accent,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Section 3C: Optional ReplayGain Loudness Telemetry (read-only; preserves Bit-Perfect path)
+            if (track.hasReplayGain) {
+                val replayGainTiles = buildList<Pair<String, String>> {
+                    track.replayGainTrackGainDb?.let { add("TRACK GAIN" to formatGainDb(it)) }
+                    track.replayGainTrackPeak?.let { add("TRACK PEAK" to formatPeakLinear(it)) }
+                    track.replayGainAlbumGainDb?.let { add("ALBUM GAIN" to formatGainDb(it)) }
+                    track.replayGainAlbumPeak?.let { add("ALBUM PEAK" to formatPeakLinear(it)) }
+                }
+
+                if (replayGainTiles.isNotEmpty()) {
+                    DetailsSectionHeader(title = stringResource(R.string.track_details_replaygain_section))
+                    SelectionContainer {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.testTag("track_details_replaygain_grid")
+                        ) {
+                            replayGainTiles.chunked(2).forEach { rowTiles ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    rowTiles.forEach { (label, value) ->
+                                        SpecMetricTile(
+                                            label = label,
+                                            value = value,
+                                            accent = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Section 4: Source, Playback & File Location
             DetailsSectionHeader(title = stringResource(R.string.track_details_source_section))
             Surface(
                 color = MaterialTheme.colorScheme.background,
@@ -553,6 +701,7 @@ fun TrackDetailsBottomSheet(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
+        }
         }
     }
 }
@@ -682,7 +831,68 @@ internal fun sanitizeTrackDisplayLocation(rawLocation: String): String {
     }
 }
 
-private fun buildTrackDetailsSummary(
+internal fun formatGainDb(gainDb: Double): String {
+    val normalized = if (kotlin.math.abs(gainDb) < 0.005) 0.0 else gainDb
+    return String.format(Locale.US, "%+.2f dB", normalized)
+}
+
+internal fun formatPeakLinear(peak: Double): String {
+    val normalized = if (kotlin.math.abs(peak) < 0.00005) 0.0 else peak
+    return String.format(Locale.US, "%.4f", normalized)
+}
+
+internal fun formatDrScore(drScore: Double): String {
+    val rounded = kotlin.math.round(drScore)
+    return if (kotlin.math.abs(drScore - rounded) < 0.05) {
+        "DR${rounded.toInt()}"
+    } else {
+        String.format(Locale.US, "DR%.1f", drScore)
+    }
+}
+
+internal fun formatLufs(lufs: Double): String {
+    val normalized = if (kotlin.math.abs(lufs) < 0.05) 0.0 else lufs
+    return String.format(Locale.US, "%.1f LUFS", normalized)
+}
+
+internal fun formatTruePeakDbtp(truePeakDbtp: Double): String {
+    val normalized = if (kotlin.math.abs(truePeakDbtp) < 0.005) 0.0 else truePeakDbtp
+    return String.format(Locale.US, "%+.2f dBTP", normalized)
+}
+
+internal fun formatNyquistKhz(nyquistKhz: Double): String {
+    val hundredths = kotlin.math.round(nyquistKhz * 100.0).toInt()
+    return if (hundredths % 10 != 0) {
+        String.format(Locale.US, "%.2f kHz", nyquistKhz)
+    } else {
+        String.format(Locale.US, "%.1f kHz", nyquistKhz)
+    }
+}
+
+internal fun isTranscodeWarningVerdict(verdict: String?): Boolean {
+    val normalized = verdict?.trim()?.lowercase(Locale.US).orEmpty()
+    if (normalized.isEmpty()) return false
+    val unambiguousWarnings = listOf(
+        "lossy",
+        "upsampl",
+        "fake",
+        "suspect",
+        "cutoff",
+        "fail",
+        "invalid",
+        "warning",
+        "mp3",
+        "aac"
+    )
+    if (unambiguousWarnings.any { normalized.contains(it) }) return true
+
+    val negatedTranscode = listOf("no transcode", "not transcoded", "non-transcoded", "non transcoded")
+    if (negatedTranscode.any { normalized.contains(it) }) return false
+
+    return normalized.contains("transcod")
+}
+
+internal fun buildTrackDetailsSummary(
     track: TrackEntity,
     albumArtist: String,
     composer: String,
@@ -720,6 +930,27 @@ private fun buildTrackDetailsSummary(
     if (durationMs > 0L) appendLine("Duration: ${formatDuration(durationMs)}")
     appendLine("Format: ${track.codec.uppercase(Locale.US)} · $resolution · $bitrate · $channels")
     if (track.fileSizeBytes > 0L) appendLine("Size: ${formatFileSize(track.fileSizeBytes)}")
+    if (track.hasNeonForensics) {
+        val parts = buildList {
+            track.forensicsMasteringGrade?.trim()?.takeIf { it.isNotEmpty() }?.let { add("Grade $it") }
+            track.forensicsDrScore?.let { add(formatDrScore(it)) }
+            track.forensicsLufs?.let { add(formatLufs(it)) }
+            track.forensicsTruePeakDbtp?.let { add("TP ${formatTruePeakDbtp(it)}") }
+            track.forensicsNyquistKhz?.let { add("Nyquist ${formatNyquistKhz(it)}") }
+            track.forensicsTranscodeVerdict?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+            track.forensicsAuthenticityBadge?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+        }
+        if (parts.isNotEmpty()) appendLine("Forensics: ${parts.joinToString(" · ")}")
+    }
+    if (track.hasReplayGain) {
+        val parts = buildList {
+            track.replayGainTrackGainDb?.let { add("Track ${formatGainDb(it)}") }
+            track.replayGainTrackPeak?.let { add("Peak ${formatPeakLinear(it)}") }
+            track.replayGainAlbumGainDb?.let { add("Album ${formatGainDb(it)}") }
+            track.replayGainAlbumPeak?.let { add("Album Peak ${formatPeakLinear(it)}") }
+        }
+        if (parts.isNotEmpty()) appendLine("ReplayGain: ${parts.joinToString(" · ")}")
+    }
     appendLine("Source: $origin")
     if (!serverUrl.isNullOrBlank()) appendLine("Server: ${sanitizeTrackDisplayLocation(serverUrl)}")
     append("Path: ${sanitizeTrackDisplayLocation(path)}")
