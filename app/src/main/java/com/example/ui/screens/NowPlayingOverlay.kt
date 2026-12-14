@@ -102,6 +102,7 @@ import com.example.audio.SignalPathState
 import com.example.data.local.PlaylistWithCount
 import com.example.data.local.TrackEntity
 import com.example.data.local.TrackOrigin
+import com.example.source.ExternalAudioResolver
 import com.example.ui.LyricsUiState
 import com.example.ui.components.AlbumArtwork
 import com.example.ui.components.AudioSpecBadge
@@ -244,6 +245,7 @@ fun FullNowPlayingOverlay(
 ) {
     val current = playback.currentTrack ?: return
     val track = current.track
+    val isExternalPreview = ExternalAudioResolver.isTransientExternalTrack(track)
     val ext = LocalPureBitColors.current
 
     var isScrubbing by remember { mutableStateOf(false) }
@@ -610,19 +612,21 @@ fun FullNowPlayingOverlay(
                                         onToggleFavorite()
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("Add to Library Playlist") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                                            contentDescription = null
-                                        )
-                                    },
-                                    onClick = {
-                                        moreMenuExpanded = false
-                                        onAddToLibraryPlaylist()
-                                    }
-                                )
+                                if (!isExternalPreview) {
+                                    DropdownMenuItem(
+                                        text = { Text("Add to Library Playlist") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            onAddToLibraryPlaylist()
+                                        }
+                                    )
+                                }
                             } else {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.vault_add_action)) },
@@ -638,38 +642,40 @@ fun FullNowPlayingOverlay(
                                         onSaveToVault()
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            if (isActiveFavorite) "Remove from Favorites"
-                                            else "Add to Favorites"
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (isActiveFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                            contentDescription = null,
-                                            tint = if (isActiveFavorite) ext.hiResGold else MaterialTheme.colorScheme.onSurface
-                                        )
-                                    },
-                                    onClick = {
-                                        moreMenuExpanded = false
-                                        onToggleFavorite()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Add to Playlist") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                                            contentDescription = null
-                                        )
-                                    },
-                                    onClick = {
-                                        moreMenuExpanded = false
-                                        onAddToLibraryPlaylist()
-                                    }
-                                )
+                                if (!isExternalPreview) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (isActiveFavorite) "Remove from Favorites"
+                                                else "Add to Favorites"
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (isActiveFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                                contentDescription = null,
+                                                tint = if (isActiveFavorite) ext.hiResGold else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            onToggleFavorite()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Add to Playlist") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            onAddToLibraryPlaylist()
+                                        }
+                                    )
+                                }
                             }
 
                             HorizontalDivider(color = ext.hairlineBorder)
@@ -794,6 +800,21 @@ fun FullNowPlayingOverlay(
                     isHiRes = track.isHiRes,
                     isLossless = track.isLossless
                 )
+                if (isExternalPreview) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, ext.hairlineBorder),
+                        modifier = Modifier.testTag("now_playing_external_badge")
+                    ) {
+                        Text(
+                            text = "EXTERNAL FILE",
+                            style = MonoSpecStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
             }
 
             if (playback.errorMessage != null) {

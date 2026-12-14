@@ -43,6 +43,7 @@ import com.example.diagnostics.CrashReport
 import com.example.diagnostics.CrashReportManager
 import com.example.diagnostics.CrashReportSummary
 import com.example.lyrics.LyricsDocument
+import com.example.source.ExternalAudioResolver
 import com.example.source.ScanProgress
 import com.example.source.WebDavItem
 import kotlinx.coroutines.Dispatchers
@@ -163,6 +164,7 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
     private val directUrlImporter = app.directUrlImporter
     private val downloadController = app.downloadManagerController
     private val offlineLyricsRepository = app.offlineLyricsRepository
+    private val externalAudioResolver = app.externalAudioResolver
 
     val settings: StateFlow<AudioEngineSettings> = repository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AudioEngineSettings())
@@ -246,6 +248,9 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
 
     private val _lyricsState = MutableStateFlow(LyricsUiState())
     val lyricsState: StateFlow<LyricsUiState> = _lyricsState.asStateFlow()
+
+    private val _openNowPlayingEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+    val openNowPlayingEvents: SharedFlow<Unit> = _openNowPlayingEvents.asSharedFlow()
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
@@ -402,6 +407,10 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun addTrackToPlaylist(playlistId: String, playlistName: String, track: TrackEntity) {
+        if (ExternalAudioResolver.isTransientExternalTrack(track)) {
+            _snackbarEvents.tryEmit("Add this track's folder in Sources to save it into Library playlists")
+            return
+        }
         viewModelScope.launch {
             repository.addTrackToPlaylist(playlistId, track.id)
             _snackbarEvents.tryEmit("Added '${track.title}' to $playlistName")
@@ -409,6 +418,10 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun createLibraryPlaylistAndAddTrack(name: String, track: TrackEntity) {
+        if (ExternalAudioResolver.isTransientExternalTrack(track)) {
+            _snackbarEvents.tryEmit("Add this track's folder in Sources to save it into Library playlists")
+            return
+        }
         val cleanName = name.trim()
         if (cleanName.isBlank()) return
         viewModelScope.launch {
@@ -775,6 +788,8 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
     fun toggleNowPlayingFavorite(track: TrackEntity, matchedVaultTrack: VaultTrackEntity?) {
         if (matchedVaultTrack != null) {
             toggleVaultTrackFavorite(matchedVaultTrack)
+        } else if (ExternalAudioResolver.isTransientExternalTrack(track)) {
+            _snackbarEvents.tryEmit("Save to My Vault or add its folder in Sources to favorite this track")
         } else {
             toggleFavorite(track)
         }
@@ -1533,6 +1548,34 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
             if (removed) {
                 _snackbarEvents.tryEmit("Cleared attached lyrics for '${track.title}'")
             }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Android "Open with PureBit" External Audio Handler
+    // -------------------------------------------------------------------------
+
+    fun openExternalAudioUri(uri: Uri) {
+        viewModelScope.launch {
+            externalAudioResolver.resolveExternalUri(uri)
+                .onSuccess { resolved ->
+                    val isTransient = ExternalAudioResolver.isTransientExternalTrack(resolved.track)
+                    CrashReportManager.recordBreadcrumb(
+                        "EXTERNAL_OPEN",
+                        "Opened '${resolved.track.title}' (${resolved.track.codec}, transient=$isTransient)"
+                    )
+                    playbackController.playQueue(
+                        tracks = listOf(resolved),
+                        startIndex = 0,
+                        persistSession = !isTransient
+                    )
+                    _openNowPlayingEvents.tryEmit(Unit)
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(
+                        "Unable to play external audio: ${err.localizedMessage ?: "Unsupported or unreadable file"}"
+                    )
+                }
         }
     }
 }

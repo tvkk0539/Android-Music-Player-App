@@ -15,6 +15,7 @@ import com.example.diagnostics.CrashReportManager
 import com.example.download.DownloadManagerController
 import com.example.lyrics.OfflineLyricsRepository
 import com.example.source.DirectUrlImporter
+import com.example.source.ExternalAudioResolver
 import com.example.source.LocalFolderScanner
 import com.example.source.WebDavClient
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +60,8 @@ class PureBitApplication : Application() {
     lateinit var googleDriveVaultClient: GoogleDriveVaultClient
         private set
     lateinit var offlineLyricsRepository: OfflineLyricsRepository
+        private set
+    lateinit var externalAudioResolver: ExternalAudioResolver
         private set
 
     override fun onCreate() {
@@ -105,6 +108,7 @@ class PureBitApplication : Application() {
         googleDriveAuthManager = GoogleDriveAuthManager(this, okHttpClient)
         googleDriveVaultClient = GoogleDriveVaultClient(okHttpClient)
         offlineLyricsRepository = OfflineLyricsRepository(this, repository)
+        externalAudioResolver = ExternalAudioResolver(this, repository)
 
         // Attach lock-free live audio engine snapshot to crash & diagnostic reports
         CrashReportManager.registerLiveContextProvider {

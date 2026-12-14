@@ -15,6 +15,7 @@ import com.example.data.local.DownloadStatus
 import com.example.data.local.TrackWithDownload
 import com.example.data.repo.PureBitRepository
 import com.example.diagnostics.CrashReportManager
+import com.example.source.ExternalAudioResolver
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,8 +59,15 @@ class PlaybackController(
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
+    private data class PendingPlayRequest(
+        val tracks: List<TrackWithDownload>,
+        val startIndex: Int,
+        val persistSession: Boolean
+    )
+
     private var queueSnapshot: List<TrackWithDownload> = emptyList()
     private var seekHoldUntilMs: Long = 0L
+    private var pendingPlayRequest: PendingPlayRequest? = null
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -131,11 +139,24 @@ class PlaybackController(
                     val controller = future.get()
                     mediaController = controller
                     controller.addListener(playerListener)
-                    syncCurrentTrackFromPlayer()
-                    if (controller.mediaItemCount == 0) {
-                        restoreLastSavedSession()
-                    } else if (controller.isPlaying) {
-                        startProgressTicker()
+                    val pending = pendingPlayRequest
+                    if (pending != null) {
+                        pendingPlayRequest = null
+                        applyQueueAndPlay(
+                            controller = controller,
+                            tracks = pending.tracks,
+                            startIndex = pending.startIndex,
+                            autoPlay = true,
+                            startPositionMs = 0L,
+                            persistSession = pending.persistSession
+                        )
+                    } else {
+                        syncCurrentTrackFromPlayer()
+                        if (controller.mediaItemCount == 0) {
+                            restoreLastSavedSession()
+                        } else if (controller.isPlaying) {
+                            startProgressTicker()
+                        }
                     }
                 }.onFailure {
                     Log.e("PlaybackController", "Failed to bind MediaController", it)
@@ -145,20 +166,46 @@ class PlaybackController(
         )
     }
 
-    fun playQueue(tracks: List<TrackWithDownload>, startIndex: Int = 0) {
+    fun playQueue(
+        tracks: List<TrackWithDownload>,
+        startIndex: Int = 0,
+        persistSession: Boolean = true
+    ) {
         if (tracks.isEmpty()) return
         val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
         queueSnapshot = tracks
         val controller = mediaController
         if (controller == null) {
-            connect()
-            scope.launch {
-                delay(350)
-                mediaController?.let { applyQueueAndPlay(it, tracks, safeIndex, autoPlay = true, startPositionMs = 0L) }
+            pendingPlayRequest = PendingPlayRequest(
+                tracks = tracks,
+                startIndex = safeIndex,
+                persistSession = persistSession
+            )
+            // Seed UI state immediately so Now Playing opens smoothly while MediaController connects
+            val activeTrack = tracks[safeIndex]
+            _state.update {
+                it.copy(
+                    queue = tracks,
+                    currentIndex = safeIndex,
+                    currentTrack = activeTrack,
+                    positionMs = 0L,
+                    durationMs = activeTrack.track.durationMs,
+                    isBuffering = true,
+                    errorMessage = null
+                )
             }
+            connect()
             return
         }
-        applyQueueAndPlay(controller, tracks, safeIndex, autoPlay = true, startPositionMs = 0L)
+        pendingPlayRequest = null
+        applyQueueAndPlay(
+            controller = controller,
+            tracks = tracks,
+            startIndex = safeIndex,
+            autoPlay = true,
+            startPositionMs = 0L,
+            persistSession = persistSession
+        )
     }
 
     fun togglePlayPause() {
@@ -260,7 +307,8 @@ class PlaybackController(
         tracks: List<TrackWithDownload>,
         startIndex: Int,
         autoPlay: Boolean,
-        startPositionMs: Long
+        startPositionMs: Long,
+        persistSession: Boolean = true
     ) {
         val resolvedPairs = tracks.map { item -> buildMediaItem(item) }
         val mediaItems = resolvedPairs.map { it.first }
@@ -281,7 +329,9 @@ class PlaybackController(
                 errorMessage = null
             )
         }
-        persistCurrentSession()
+        if (persistSession) {
+            persistCurrentSession()
+        }
         startProgressTicker()
     }
 
@@ -393,8 +443,10 @@ class PlaybackController(
 
     private fun persistCurrentSession() {
         val snapshot = _state.value
+        if (queueSnapshot.isEmpty()) return
+        // Never persist transient external ACTION_VIEW URIs since Android revokes their grants after restart
+        if (queueSnapshot.any { ExternalAudioResolver.isTransientExternalTrack(it.track) }) return
         val trackIds = queueSnapshot.map { it.track.id }
-        if (trackIds.isEmpty()) return
         scope.launch(Dispatchers.IO) {
             repository.savePlaybackSession(
                 currentTrackId = snapshot.currentTrack?.track?.id,

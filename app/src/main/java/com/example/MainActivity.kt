@@ -3,6 +3,7 @@ package com.example
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -96,6 +97,9 @@ import com.example.ui.screens.VaultReviewSheet
 import com.example.ui.screens.VaultTrackManageDialog
 import com.example.ui.theme.LocalPureBitColors
 import com.example.ui.theme.PureBitTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 enum class PureBitDestination(
     val route: String,
@@ -110,22 +114,49 @@ enum class PureBitDestination(
 }
 
 class MainActivity : ComponentActivity() {
+
+    private val _pendingExternalAudioUri = MutableStateFlow<Uri?>(null)
+    private val pendingExternalAudioUri: StateFlow<Uri?> = _pendingExternalAudioUri.asStateFlow()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        captureExternalAudioIntent(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         setContent {
             PureBitTheme {
-                PureBitAppShell()
+                PureBitAppShell(
+                    pendingExternalAudioUri = pendingExternalAudioUri,
+                    onExternalAudioUriConsumed = { _pendingExternalAudioUri.value = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureExternalAudioIntent(intent)
+    }
+
+    private fun captureExternalAudioIntent(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_VIEW) return
+        val uri = incoming.data ?: incoming.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+        if (uri != null) {
+            _pendingExternalAudioUri.value = uri
+            // Clear intent data after capture so configuration changes do not replay the open action
+            incoming.data = null
+            incoming.clipData = null
         }
     }
 }
 
 @Composable
 fun PureBitAppShell(
+    pendingExternalAudioUri: StateFlow<Uri?>,
+    onExternalAudioUriConsumed: () -> Unit,
     viewModel: PureBitViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -182,6 +213,25 @@ fun PureBitAppShell(
     LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         viewModel.refreshSystemHealth()
         viewModel.refreshCrashReports()
+    }
+
+    val pendingExternalUri by pendingExternalAudioUri.collectAsStateWithLifecycle()
+
+    LaunchedEffect(pendingExternalUri) {
+        val uri = pendingExternalUri ?: return@LaunchedEffect
+        onExternalAudioUriConsumed()
+        if (!settings.onboardingCompleted) {
+            viewModel.completeOnboarding()
+        }
+        showSystemHealthModal = false
+        viewModel.openExternalAudioUri(uri)
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.openNowPlayingEvents.collect {
+            showFullScreenLyrics = false
+            showNowPlaying = true
+        }
     }
 
     LaunchedEffect(Unit) {
