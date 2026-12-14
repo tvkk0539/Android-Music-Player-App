@@ -38,8 +38,10 @@ class ExternalAudioResolver(
     private val repository: PureBitRepository
 ) {
 
+    // Use filesDir (matching LocalFolderScanner's artwork_cache) so OEM/OS cache trimmers
+    // never evict active external cover art mid-session while bounded pruning keeps disk tiny.
     private val externalArtworkDir: File by lazy {
-        File(context.cacheDir, "external_artwork").apply { mkdirs() }
+        File(context.filesDir, "external_artwork").apply { mkdirs() }
     }
 
     suspend fun resolveExternalUri(uri: Uri): Result<TrackWithDownload> = withContext(Dispatchers.IO) {
@@ -84,6 +86,8 @@ class ExternalAudioResolver(
             var bitDepth = parsedHeader.bitDepth
             var artworkPath: String? = null
 
+            var retrieverFallbackArt: ByteArray? = null
+
             try {
                 retriever.setDataSource(context, uri)
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
@@ -116,10 +120,46 @@ class ExternalAudioResolver(
                     retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITS_PER_SAMPLE)
                         ?.toIntOrNull()?.let { bitDepth = it }
                 }
+                retrieverFallbackArt = runCatching { retriever.embeddedPicture }.getOrNull()
             } catch (e: Exception) {
                 Log.w("ExternalAudioResolver", "Metadata extraction fallback for $fileName: ${e.message}")
             } finally {
                 runCatching { retriever.release() }
+            }
+
+            // Helper to extract and atomically persist cover art into durable filesDir storage
+            fun resolveOrExtractExternalArtwork(): String? {
+                val artHash = sha256("$uriString|$title|$album").take(20)
+                val cachedArtFile = File(externalArtworkDir, "ext_art_$artHash.jpg")
+                if (cachedArtFile.exists() && cachedArtFile.length() > 0L) {
+                    return cachedArtFile.absolutePath
+                }
+                val artBytes = runCatching {
+                    openInputStream(uri)?.use { stream ->
+                        EmbeddedArtworkExtractor.extractArtworkBytes(stream)
+                    }
+                }.getOrNull()?.takeIf { it.isNotEmpty() }
+                    ?: retrieverFallbackArt?.takeIf { it.isNotEmpty() }
+                if (artBytes != null && artBytes.isNotEmpty()) {
+                    pruneExternalArtworkCacheIfNeeded()
+                    val tempFile = File(externalArtworkDir, "ext_art_$artHash.tmp")
+                    runCatching {
+                        tempFile.writeBytes(artBytes)
+                        if (tempFile.length() > 0L) {
+                            if (cachedArtFile.exists()) cachedArtFile.delete()
+                            if (!tempFile.renameTo(cachedArtFile)) {
+                                cachedArtFile.writeBytes(artBytes)
+                                tempFile.delete()
+                            }
+                        }
+                    }.onFailure {
+                        runCatching { tempFile.delete() }
+                    }
+                    if (cachedArtFile.exists() && cachedArtFile.length() > 0L) {
+                        return cachedArtFile.absolutePath
+                    }
+                }
+                return null
             }
 
             // 3. Check if this file matches an existing track in the user's scanned library by signature + duration
@@ -138,26 +178,24 @@ class ExternalAudioResolver(
                 }
             }
             if (libraryMatch != null) {
-                repository.getTrackWithDownload(libraryMatch.id)?.let { return@runCatching it }
-            }
-
-            // 4. Extract embedded cover art into cacheDir so Now Playing & Full-Screen Lyrics shine
-            val artHash = sha256("$uriString|$title|$album").take(20)
-            val cachedArtFile = File(externalArtworkDir, "ext_art_$artHash.jpg")
-            if (cachedArtFile.exists() && cachedArtFile.length() > 0L) {
-                artworkPath = cachedArtFile.absolutePath
-            } else {
-                val artBytes = runCatching {
-                    openInputStream(uri)?.use { stream ->
-                        EmbeddedArtworkExtractor.extractArtworkBytes(stream)
+                repository.getTrackWithDownload(libraryMatch.id)?.let { matched ->
+                    val hasValidArt = matched.track.artworkPath
+                        ?.let { File(it) }
+                        ?.let { it.exists() && it.length() > 0L } == true
+                    if (hasValidArt) {
+                        return@runCatching matched
                     }
-                }.getOrNull()
-                if (artBytes != null && artBytes.isNotEmpty()) {
-                    pruneExternalArtworkCacheIfNeeded()
-                    cachedArtFile.writeBytes(artBytes)
-                    artworkPath = cachedArtFile.absolutePath
+                    val recoveredArt = resolveOrExtractExternalArtwork()
+                    return@runCatching if (recoveredArt != null) {
+                        matched.copy(track = matched.track.copy(artworkPath = recoveredArt))
+                    } else {
+                        matched
+                    }
                 }
             }
+
+            // 4. Extract embedded cover art into durable filesDir storage so Now Playing & Full-Screen Lyrics shine
+            artworkPath = resolveOrExtractExternalArtwork()
 
             val effectiveBitrate = if (bitrateKbps > 0) {
                 bitrateKbps

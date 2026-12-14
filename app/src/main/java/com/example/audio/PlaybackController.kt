@@ -290,7 +290,14 @@ class PlaybackController(
     fun refreshCurrentTrackMetadata(updatedTracks: List<TrackWithDownload>) {
         if (queueSnapshot.isEmpty()) return
         val map = updatedTracks.associateBy { it.track.id }
-        val refreshedQueue = queueSnapshot.map { map[it.track.id] ?: it }
+        val refreshedQueue = queueSnapshot.map { existing ->
+            val updated = map[existing.track.id] ?: return@map existing
+            if (updated.track.artworkPath.isNullOrBlank() && !existing.track.artworkPath.isNullOrBlank()) {
+                updated.copy(track = updated.track.copy(artworkPath = existing.track.artworkPath))
+            } else {
+                updated
+            }
+        }
         queueSnapshot = refreshedQueue
         val idx = _state.value.currentIndex
         val current = refreshedQueue.getOrNull(idx)
@@ -426,6 +433,10 @@ class PlaybackController(
                 val safeIndex = session.currentIndex.coerceIn(0, queue.lastIndex)
                 scope.launch(Dispatchers.Main.immediate) {
                     val controller = mediaController ?: return@launch
+                    // Never clobber an active or pending queue (e.g. cold-start "Open with PureBit")
+                    if (queueSnapshot.isNotEmpty() || pendingPlayRequest != null || controller.mediaItemCount > 0) {
+                        return@launch
+                    }
                     queueSnapshot = queue
                     controller.shuffleModeEnabled = session.shuffleEnabled
                     controller.repeatMode = session.repeatMode

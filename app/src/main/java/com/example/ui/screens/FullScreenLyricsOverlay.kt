@@ -59,12 +59,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.audio.PlaybackUiState
 import com.example.ui.LyricsUiState
@@ -502,13 +504,24 @@ private fun CinemaArtworkBackdrop(
     artworkPath: String?,
     accentGlow: Color
 ) {
+    val context = LocalContext.current
     val bg = MaterialTheme.colorScheme.background
-    val artworkFile = remember(artworkPath) {
-        artworkPath?.let { File(it) }?.takeIf { it.exists() }
+    val artworkFile = artworkPath
+        ?.takeIf { it.isNotBlank() }
+        ?.let { File(it) }
+        ?.takeIf { it.exists() && it.length() > 0L }
+    val imageRequest = remember(artworkFile?.absolutePath, artworkFile?.lastModified(), artworkFile?.length()) {
+        artworkFile?.let { artFile ->
+            ImageRequest.Builder(context)
+                .data(artFile)
+                .crossfade(false)
+                .allowHardware(false)
+                .build()
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (artworkFile != null) {
+        if (imageRequest != null) {
             val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Modifier
                     .fillMaxSize()
@@ -529,7 +542,7 @@ private fun CinemaArtworkBackdrop(
             }
 
             AsyncImage(
-                model = artworkFile,
+                model = imageRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = blurModifier

@@ -1,22 +1,19 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -295,8 +292,8 @@ fun FullNowPlayingOverlay(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
                 .widthIn(max = 560.dp)
+                .fillMaxSize()
                 .align(Alignment.Center)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 10.dp),
@@ -333,49 +330,69 @@ fun FullNowPlayingOverlay(
             Spacer(modifier = Modifier.height(16.dp))
 
             // Framed Editorial Album Artwork <-> Stage 1 Inline Live Lyrics Card
-            val inlineHeight by animateDpAsState(
-                targetValue = if (showInlineLyrics && isInlineExpanded) 430.dp else 320.dp,
-                animationSpec = tween(durationMillis = 260),
-                label = "inline_lyrics_height"
-            )
-            AnimatedContent(
-                targetState = showInlineLyrics,
-                transitionSpec = {
-                    (fadeIn(tween(240)) + scaleIn(initialScale = 0.97f, animationSpec = tween(240)))
-                        .togetherWith(fadeOut(tween(180)))
-                },
-                label = "artwork_lyrics_switcher",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 360.dp)
-            ) { lyricsOpen ->
-                if (!lyricsOpen) {
-                    AlbumArtwork(
-                        artworkPath = track.artworkPath,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 340.dp)
-                            .aspectRatio(1f),
-                        cornerRadius = 12.dp
-                    )
-                } else {
-                    InlineLyricsCard(
-                        lyricsState = lyricsState,
-                        playback = playback,
-                        isExpandedHeight = isInlineExpanded,
-                        onSeekTo = onSeekTo,
-                        onAttachLyrics = onAttachLyrics,
-                        onExpandClick = {
-                            if (onExpandFullScreenLyrics != null) {
-                                onExpandFullScreenLyrics()
+            // Use BoxWithConstraints to give both AlbumArtwork and Crossfade exact deterministic
+            // pixel dimensions so verticalScroll + AnimatedVisibility re-entry can never collapse
+            // or clip the cover art.
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                val artworkSide = minOf(maxWidth, 340.dp).coerceAtLeast(180.dp)
+                val compactInlineHeight = maxOf(artworkSide, 320.dp)
+                val stageHeight by animateDpAsState(
+                    targetValue = when {
+                        !showInlineLyrics -> artworkSide
+                        isInlineExpanded -> 430.dp
+                        else -> compactInlineHeight
+                    },
+                    animationSpec = tween(durationMillis = 260),
+                    label = "now_playing_stage_height"
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(stageHeight),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Crossfade(
+                        targetState = showInlineLyrics,
+                        animationSpec = tween(durationMillis = 220),
+                        label = "artwork_lyrics_switcher",
+                        modifier = Modifier.fillMaxSize()
+                    ) { lyricsOpen ->
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (!lyricsOpen) {
+                                AlbumArtwork(
+                                    artworkPath = track.artworkPath,
+                                    modifier = Modifier.size(artworkSide),
+                                    cornerRadius = 12.dp
+                                )
                             } else {
-                                isInlineExpanded = !isInlineExpanded
+                                InlineLyricsCard(
+                                    lyricsState = lyricsState,
+                                    playback = playback,
+                                    isExpandedHeight = isInlineExpanded,
+                                    onSeekTo = onSeekTo,
+                                    onAttachLyrics = onAttachLyrics,
+                                    onExpandClick = {
+                                        if (onExpandFullScreenLyrics != null) {
+                                            onExpandFullScreenLyrics()
+                                        } else {
+                                            isInlineExpanded = !isInlineExpanded
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .widthIn(max = 360.dp)
+                                        .fillMaxWidth()
+                                        .fillMaxHeight()
+                                )
                             }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(inlineHeight)
-                    )
+                        }
+                    }
                 }
             }
 

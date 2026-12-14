@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.audio.BitPerfectStatus
 import com.example.audio.SignalPathState
@@ -71,19 +73,31 @@ fun AlbumArtwork(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 8.dp
 ) {
+    val context = LocalContext.current
     val shape = RoundedCornerShape(cornerRadius)
-    val file = remember(artworkPath) {
-        artworkPath?.let { File(it) }?.takeIf { it.exists() }
+    val file = artworkPath
+        ?.takeIf { it.isNotBlank() }
+        ?.let { File(it) }
+        ?.takeIf { it.exists() && it.length() > 0L }
+    val imageRequest = remember(file?.absolutePath, file?.lastModified(), file?.length()) {
+        file?.let { artFile ->
+            ImageRequest.Builder(context)
+                .data(artFile)
+                .crossfade(false)
+                .allowHardware(false)
+                .build()
+        }
     }
+
     Box(
         modifier = modifier
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .border(1.dp, LocalPureBitColors.current.hairlineBorder, shape)
     ) {
-        if (file != null) {
+        if (imageRequest != null) {
             AsyncImage(
-                model = file,
+                model = imageRequest,
                 contentDescription = stringResource(R.string.cd_album_art),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
