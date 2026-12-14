@@ -3,42 +3,43 @@
 > **Status:** Approved Blueprint — Ready for Phase 1 (0 of 4 Phases Complete)  
 > **Owner:** PureBit Architecture  
 > **Charter:** Governed by root `/AGENTS.md`  
-> **Scope:** Restructure PureBit's bottom navigation to a clean, listening-first 3-tab bar (`Library` · `Downloads` · `Menu`) and introduce an editorial, extensible **Menu Command Center** with dedicated full-screen drill-down sub-screens for `Sources`, `Audio Engine`, `Vault Sync & Backup`, and `System & Diagnostics`.
+> **Scope:** Restructure PureBit's bottom navigation to a minimal, future-ready foundation (`Library` · `Menu`, purposefully clearing 2 prime slots for upcoming primary tabs to form the golden 4-tab layout) and introduce an editorial, extensible **Menu Command Center** with 5 dedicated full-screen drill-down sub-screens: `Sources`, `Downloads`, `Audio Engine`, `Vault Sync & Backup`, and `System & Diagnostics`.
 
 ---
 
 ## 1. Problem Statement & Core Vision
 
 - **User Problem:**
-  1. PureBit's current 4-tab bottom bar (`Library`, `Sources`, `Downloads`, `Audio`) dedicates 50% of its prime daily-listening real estate to setup and configuration utilities (`Sources` and `Audio`).
-  2. `SettingsScreen.kt` (`Audio` tab) has grown into a monolithic 614-line vertical scroll mixing unrelated domains (Live USB DAC telemetry, Cloud Buffer Profiles, Background Permissions, Crash Reports, Lifetime Vault Backup/Google Drive, and Room Catalog stats).
-  3. Lifetime Vault Backup & Google Drive controls are currently duplicated across both `SourcesScreen.kt` and `SettingsScreen.kt`.
-  4. Adding future listening tabs (e.g., `Home`, dedicated `Vault`, or `Search`) or future utilities (e.g., ReplayGain, Sleep Timer, Playback Behavior, Appearance, Tag Tools) has no scalable home without overcrowding the UI.
+  1. PureBit's current 4-tab bottom bar (`Library`, `Sources`, `Downloads`, `Audio`) dedicates 75% of its prime bottom navigation real estate to storage/source management and system configuration rather than daily listening and discovery.
+  2. PureBit's product roadmap includes **2 upcoming primary bottom tabs**; leaving `Sources`, `Downloads`, and `Audio` on the bottom bar leaves zero clean room without overcrowding past 4 tabs.
+  3. `SettingsScreen.kt` (`Audio` tab) has grown into a monolithic 614-line vertical scroll mixing unrelated domains (Live USB DAC telemetry, Cloud Buffer Profiles, Background Permissions, Crash Reports, Lifetime Vault Backup/Google Drive, and Room Catalog stats).
+  4. Lifetime Vault Backup & Google Drive controls are currently duplicated across both `SourcesScreen.kt` and `SettingsScreen.kt`.
 
 - **Core Solution:**
-  - Transition the bottom navigation bar to a streamlined, future-proof **3-tab listening foundation**:
-    - **`Library`** — Daily music browsing, albums, artists, playlists, and Vault workspace
-    - **`Downloads`** — Offline download queue, verified local cache, and storage management
-    - **`Menu`** — Editorial PureBit Control Center with glanceable live status and clean full-screen drill-down utilities
-  - Decompose configuration and media-management surfaces into **4 focused, single-responsibility sub-screens** inside `Menu`:
-    1. **Sources & Cloud Servers** (`SourcesScreen`)
-    2. **Audio Engine & USB DAC** (`AudioEngineScreen`)
-    3. **Lifetime Vault & Backup** (`VaultBackupScreen`)
-    4. **System & Diagnostics** (`SystemDiagnosticsScreen`)
+  - Transition the bottom navigation bar to a streamlined, future-proof listening foundation:
+    - **Immediate Foundation:** **`Library`** · **`Menu`** (cleanly clearing 2 open slots for upcoming primary listening tabs → target final layout: **`Library` · `Future Tab 1` · `Future Tab 2` · `Menu`**).
+    - **`Menu`** — Editorial PureBit Control Center with glanceable live status, active download badge telemetry, and clean full-screen drill-down utilities.
+  - Consolidate all media-management, offline storage, audio hardware, vault backup, and diagnostic surfaces into **5 focused, single-responsibility sub-screens** inside `Menu`:
+    1. **Sources & Cloud Servers** (`SourcesScreen`) — under *Media & Storage*
+    2. **Offline Downloads & Storage** (`DownloadsScreen`) — under *Media & Storage*
+    3. **Audio Engine & USB DAC** (`AudioEngineScreen`) — under *Audio & Playback*
+    4. **Lifetime Vault & Backup** (`VaultBackupScreen`) — under *Lifetime Vault*
+    5. **System & Diagnostics** (`SystemDiagnosticsScreen`) — under *System & Diagnostics*
 
 - **Locked Design Decisions:**
-  1. **Bottom Tab Name (`Menu`):** Short 4-letter label (`Menu`) paired with `Library` and `Downloads`—universally clear, never truncates on compact screens, and visually balanced across both `NavigationBar` and tablet `NavigationRail`.
-  2. **Drill-Down Hub Over Nested Sub-Tabs:** Inside `Menu`, utilities are presented as categorized Editorial Command Center rows/cards that push into full-screen sub-screens with top Back navigation (`←`) and Android system `BackHandler` support—never cramped nested tabs.
-  3. **Zero Lost Functionality & Deep-Link Continuity:** Every existing feature from `Sources` and `Audio` remains 100% intact. Existing cross-tab entry points (such as `LibraryScreen`'s empty-state `"Add Music Sources"` button) route seamlessly to `Menu → Sources`.
-  4. **Smart Tab Re-Tap:** Tapping `Menu` while already inside a `Menu` sub-screen pops immediately back to `Menu` root.
-  5. **Single Source of Truth for Vault Backup:** Once `Menu → Vault Sync & Backup` is established in Phase 2–3, remove the duplicated Vault Backup section from `SourcesScreen` so each utility screen owns one clear domain.
+  1. **Bottom Tab Name (`Menu`):** Short 4-letter label (`Menu`) paired with `Library` (and future tabs)—universally clear, never truncates on compact screens, and visually balanced across both `NavigationBar` and tablet `NavigationRail`.
+  2. **Move `Downloads` into `Menu` Immediately:** `Sources` and `Downloads` are natural sibling utilities under **Media & Storage**. Downloaded tracks already play seamlessly offline from `Library` (with their emerald Offline Verified badge), and live download counts bubble cleanly onto the `Menu` tab badge + `Downloads` Menu card so users never lose download visibility.
+  3. **Drill-Down Hub Over Nested Sub-Tabs:** Inside `Menu`, utilities are presented as categorized Editorial Command Center rows/cards that push into full-screen sub-screens with top Back navigation (`←`) and Android system `BackHandler` support—never cramped nested tabs.
+  4. **Zero Lost Functionality & Deep-Link Continuity:** Every existing feature from `Sources`, `Downloads`, and `Audio` remains 100% intact. Existing cross-tab entry points (such as `LibraryScreen`'s empty-state `"Add Music Sources"` button) route seamlessly to `Menu → Sources`.
+  5. **Smart Tab Re-Tap:** Tapping `Menu` while already inside any `Menu` sub-screen pops immediately back to `Menu` root.
+  6. **Single Source of Truth for Vault Backup:** Remove the duplicated Vault Backup section from `SourcesScreen` once `Menu → Vault Sync & Backup` is live so each utility owns one clear domain.
 
 ---
 
 ## 2. Non-Negotiable Invariants
 
 1. **Zero Audio Quality Regression:** Purely UI & navigation architecture refactoring—zero modifications to Media3 `ExoPlayer`, `PlaybackService`, `DefaultAudioSink`, gapless playback, or Android 14+ Bit-Perfect USB DAC audio routing.
-2. **Dual-Database Purity:** Zero schema changes to `purebit_library.db` (v3) or `purebit_vault.db` (v2). All Vault reconciliation, Google Drive snapshot sync, and SAF export/restore flows remain untouched in their repositories and ViewModel contracts.
+2. **Dual-Database Purity:** Zero schema changes to `purebit_library.db` (v3) or `purebit_vault.db` (v2). All Vault reconciliation, Google Drive snapshot sync, download queue management, and SAF export/restore flows remain untouched in their repositories and ViewModel contracts.
 3. **Privacy & Play Policy:** Preserve 100% SAF-based folder/file pickers (`OpenDocumentTree`, `OpenDocument`, `CreateDocument`) and zero broad storage permissions.
 4. **Editorial Visual Cohesion:** Strictly adhere to PureBit's Editorial Qobuz dark-first M3 tokens (`LocalPureBitColors`, `MaterialTheme.colorScheme`), typography (`Playfair Display`, `Plus Jakarta Sans`, `JetBrains Mono`), `48.dp` minimum touch targets, `strings.xml` resources, `snake_case` `testTag`s, and adaptive `widthIn(max = ...)` constraints for tablets/foldables.
 5. **Modularity:** Replace the monolithic 614-line `SettingsScreen.kt` with clean, focused files each well under 400 lines.
@@ -48,69 +49,76 @@
 ## 3. System Architecture & Navigation Contracts
 
 ```text
-┌──────────────────────────────────────────────────────────────────────┐
-│                        PureBitAppShell                               │
-│  Bottom NavigationBar (Compact) / NavigationRail (>= 600dp)          │
-│                                                                      │
-│    [ Library ]            [ Downloads ]             [ Menu ]         │
-│         │                       │                       │            │
-│         ▼                       ▼                       ▼            │
-│   LibraryScreen          DownloadsScreen          MenuHubHost        │
-│   (onOpenSources ───────────────────────────┐   ┌───────┴────────┐   │
-│    deep-links directly to Menu -> Sources)  └──▶│ MenuSection    │   │
-│                                                 ├────────────────┤   │
-│                                                 │ ROOT           │   │
-│                                                 │  ├─ Live Output│   │
-│                                                 │  ├─ Sources  ──┼─▶ SourcesScreen (←)
-│                                                 │  ├─ Audio    ──┼─▶ AudioEngineScreen (←)
-│                                                 │  ├─ Vault    ──┼─▶ VaultBackupScreen (←)
-│                                                 │  └─ System   ──┼─▶ SystemDiagnosticsScreen (←)
-│                                                 └────────────────┘   │
-│                                                                      │
-│  Persistent Overlays: MiniPlayerBar · FullNowPlayingOverlay ·        │
-│  FullScreenLyricsOverlay · SignalPathSheet · QueueSheet · Modals     │
-└──────────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────┐
+│                          PureBitAppShell                                │
+│  Bottom NavigationBar (Compact) / NavigationRail (>= 600dp)             │
+│                                                                         │
+│     [ Library ]    ··· (2 Reserved Future Slots) ···     [ Menu (●) ]   │
+│          │                                                     │        │
+│          ▼                                                     ▼        │
+│    LibraryScreen                                         MenuHubHost    │
+│    (onOpenSources ──────────────────────────────┐    ┌─────────┴──────┐ │
+│     deep-links directly to Menu -> Sources)     └───▶│  MenuSection   │ │
+│                                                      ├────────────────┤ │
+│                                                      │ ROOT           │ │
+│                                                      │  ├─ Live Output│ │
+│                                                      │  ├─ Sources  ──┼─▶ SourcesScreen (←)
+│                                                      │  ├─ Downloads ─┼─▶ DownloadsScreen (←)
+│                                                      │  ├─ Audio    ──┼─▶ AudioEngineScreen (←)
+│                                                      │  ├─ Vault    ──┼─▶ VaultBackupScreen (←)
+│                                                      │  └─ System   ──┼─▶ SystemDiagnosticsScreen (←)
+│                                                      └────────────────┘ │
+│                                                                         │
+│  Persistent Overlays: MiniPlayerBar · FullNowPlayingOverlay ·           │
+│  FullScreenLyricsOverlay · SignalPathSheet · QueueSheet · Modals        │
+└─────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### State & Navigation Contracts
 - **Top-Level Destinations (`PureBitDestination`):**
   - `LIBRARY("library", R.string.nav_library, Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic)`
-  - `DOWNLOADS("downloads", R.string.nav_downloads, Icons.Filled.DownloadForOffline, Icons.Outlined.DownloadForOffline)`
   - `MENU("menu", R.string.nav_menu, Icons.Filled.GridView, Icons.Outlined.GridView)`
+  - *(Cleanly extensible enum: inserting the 2 future tabs between `LIBRARY` and `MENU` requires zero Menu Hub refactoring.)*
 - **Menu Sub-Screen State (`MenuSection`):**
   ```kotlin
   enum class MenuSection {
       ROOT,
       SOURCES,
+      DOWNLOADS,
       AUDIO_ENGINE,
       VAULT_BACKUP,
       SYSTEM_DIAGNOSTICS
   }
   ```
-- **Pure Navigation Controller Helper (`MenuNavigationLogic`):**
-  - Encapsulate tab selection, re-tap root reset, back press handling, and deep-link routing (`openMenuSection(MenuSection.SOURCES)`) in a pure, unit-testable Kotlin state helper so navigation edge cases are verified on the JVM.
+- **Pure Navigation Controller Helper (`MenuNavigationState`):**
+  - Encapsulate tab selection, Menu re-tap root reset, system Back pop handling, and cross-tab deep-link routing (`openMenuSection(MenuSection.SOURCES)` / `openMenuSection(MenuSection.DOWNLOADS)`) in a pure, unit-testable Kotlin state helper verified on the JVM.
 - **Back Navigation & Lifecycle:**
   - `BackHandler(enabled = activeTab == PureBitDestination.MENU && activeMenuSection != MenuSection.ROOT)` pops `activeMenuSection` back to `MenuSection.ROOT`.
-  - When overlays (`FullNowPlayingOverlay`, `FullScreenLyricsOverlay`, bottom sheets) are open, their higher-priority `BackHandler`s intercept first as before.
-  - State survives configuration changes via `rememberSaveable`.
-- **Glanceable Status Telemetry on `Menu` Root:**
-  - **Live Output Status Banner:** Active output device name/type + Bit-Perfect gold badge (tapping opens `SignalPathBottomSheet`).
-  - **Sources & Cloud Servers Row:** Active local folder count + cloud source count + live scanning badge if `scanProgress.isScanning` + quick `"Scan"` action button when sources exist.
-  - **Audio Engine & USB DAC Row:** Current Bit-Perfect / USB DAC status + active Cloud Buffer profile label.
-  - **Lifetime Vault & Backup Row:** Curated tracks & playlists count + gold attention badge when `vaultSummary.reviewNeededCount > 0` + Google Drive / last backup summary.
-  - **System & Diagnostics Row:** Permissions/battery status summary + attention badge when permissions need action or `crashReports.isNotEmpty()`.
-  - **Menu Tab Attention Dot (Optional/Subtle):** Clean indicator on the `Menu` nav item only when a real actionable issue exists (e.g., pending crash reports or Vault matches awaiting review)—never noisy.
+  - Higher-priority overlays (`FullNowPlayingOverlay`, `FullScreenLyricsOverlay`, bottom sheets) continue intercepting Back first.
+  - Navigation state survives configuration changes via `rememberSaveable`.
+- **Glanceable Status Telemetry & Badge Roll-Up on `Menu`:**
+  - **Bottom Bar `Menu` Tab Badge:** Shows live numeric count when `activeDownloadCount > 0` (so active cloud downloads remain 100% visible at a glance even after moving `Downloads` into `Menu`), or a subtle attention dot when `vaultSummary.reviewNeededCount > 0` or `crashReports.isNotEmpty()`.
+  - **Live Output Status Banner (top of `Menu`):** Active output device name/type + Bit-Perfect gold badge (tapping opens `SignalPathBottomSheet`).
+  - **Media & Storage Group:**
+    - *Sources & Cloud Servers:* Local folder count + cloud source count + live scanning status + quick `"Scan"` action when sources exist.
+    - *Offline Downloads & Storage:* Completed offline track count + formatted storage footprint (e.g., `1.4 GB`) + live emerald/cobalt badge when `activeDownloadCount > 0`.
+  - **Audio & Playback Group:**
+    - *Audio Engine & USB DAC:* Current Bit-Perfect / USB DAC status + active Cloud Buffer profile label.
+  - **Lifetime Vault Group:**
+    - *Vault Sync & Backup:* Curated tracks & playlists count + gold attention badge when `vaultSummary.reviewNeededCount > 0` + Google Drive / last backup summary.
+  - **System & Diagnostics Group:**
+    - *Stability, Permissions & Logs:* Permissions/battery status summary + attention badge when permissions need action or `crashReports.isNotEmpty()`.
 
 ---
 
 ## 4. Phased Implementation Plan (One Phase at a Time)
 
 ### Phase 1 — Bottom Navigation Restructuring & Editorial Menu Hub Foundation
-- [ ] Add pure, unit-testable navigation state helper (`MenuNavigationState` / `MenuSection`) handling tab switches, Menu re-tap root pop, system Back pop, and `onOpenSources` cross-tab deep-linking.
-- [ ] Update `PureBitDestination` in `MainActivity.kt` (and `res/values/strings.xml`) to the clean 3-tab listening foundation: `Library` · `Downloads` · `Menu` (both `NavigationBar` and tablet `NavigationRail`).
-- [ ] Build `MenuHubScreen.kt` (Editorial Qobuz Command Center) with Live Output Status Banner, categorized utility cards (`Media & Sources`, `Audio & Playback`, `Lifetime Vault`, `System & Diagnostics`), live status telemetry, attention badges, and reusable `MenuSubScreenHeader` (`←` back button + eyebrow + title).
-- [ ] Wire `MenuHubHost` in `MainActivity.kt` with `BackHandler`, deep-link continuity (`LibraryScreen.onOpenSources` → `Menu → Sources`), and seamless routing to `SourcesScreen` + existing settings sections so zero dead-end controls exist at the end of Phase 1.
-- [ ] Add unit tests (`MenuNavigationTest.kt`) covering all navigation transitions, re-tap behavior, Back pop behavior, and cross-tab deep links.
+- [ ] Add pure, unit-testable navigation state helper (`MenuNavigationState` / `MenuSection`) handling tab switches, Menu re-tap root pop, system Back pop, and `onOpenSources` / `onOpenDownloads` cross-tab deep-linking.
+- [ ] Update `PureBitDestination` in `MainActivity.kt` (and `res/values/strings.xml`) to the future-ready foundation (`Library` · `Menu`, preserving `NavigationRail` parity on tablets) with live `activeDownloadCount` / attention badge roll-up on the `Menu` tab.
+- [ ] Build `MenuHubScreen.kt` (Editorial Qobuz Command Center) with Live Output Status Banner, categorized utility cards (`Media & Storage` → Sources + Downloads, `Audio & Playback`, `Lifetime Vault`, `System & Diagnostics`), live telemetry subtitles, attention badges, and reusable `MenuSubScreenHeader` (`←` back button + eyebrow + title).
+- [ ] Wire `MenuHubHost` in `MainActivity.kt` with `BackHandler`, deep-link continuity (`LibraryScreen.onOpenSources` → `Menu → Sources`), and seamless routing to `SourcesScreen`, `DownloadsScreen` (with `MenuSubScreenHeader`), and existing settings sections so zero dead-end controls exist at the end of Phase 1.
+- [ ] Add unit tests (`MenuNavigationTest.kt`) covering all navigation transitions, re-tap root reset, Back pop behavior, badge roll-up logic, and cross-tab deep links.
 - **Verification Gate:** `compile_applet` + `./gradlew :app:testDebugUnitTest --tests "com.example.MenuNavigationTest"` pass cleanly.
 
 ### Phase 2 — Dedicated `Audio Engine` & `Vault Sync & Backup` Sub-Screens
@@ -127,21 +135,21 @@
 - [ ] Wire `MenuSection.AUDIO_ENGINE` and `MenuSection.VAULT_BACKUP` directly to these new dedicated screens.
 - **Verification Gate:** `compile_applet` + regression JVM unit tests (`Vault*`, `GoogleDrive*`, `MenuNavigationTest`) pass cleanly.
 
-### Phase 3 — Dedicated `System & Diagnostics` Sub-Screen, `Sources` De-Duplication & Legacy Cleanup
+### Phase 3 — Dedicated `System & Diagnostics` Sub-Screen, `Sources` & `Downloads` Integration & Legacy Cleanup
 - [ ] Create focused `SystemDiagnosticsScreen.kt`:
   - `MenuSubScreenHeader` (`SYSTEM HEALTH & STORAGE` / `System & Diagnostics`)
   - Permissions & Background Stability card (Notifications + Battery Unrestricted)
   - Crash Reports & Diagnostics card (live crash report badge + diagnostics sheet launch)
   - Room SQLite Catalog Overview card (`purebit_library.db` track/folder/cloud counts)
   - Compact PureBit App & Engine Info footer card (version, dual-DB architecture summary)
-- [ ] Polish `SourcesScreen.kt` for its new home inside `Menu → Sources`:
-  - Integrate `MenuSubScreenHeader` (`LOCAL & PERSONAL CLOUD` / `Sources`) cleanly so Back navigation is obvious and consistent.
+- [ ] Polish `SourcesScreen.kt` and `DownloadsScreen.kt` inside `Menu`:
+  - Integrate `MenuSubScreenHeader` cleanly on both screens (removing duplicate top titles so headers are uniform and crisp).
   - Remove the duplicated Lifetime Vault Backup & Google Drive card from `SourcesScreen.kt` (now owned exclusively by `Menu → Vault Sync & Backup`) so Sources stays laser-focused on Local Folders, WebDAV Cloud Servers, Direct HTTPS/M3U links, and live scanning.
 - [ ] Remove the retired monolithic `SettingsScreen.kt` once all 3 extracted sub-screens are completely verified and wired.
 - **Verification Gate:** `compile_applet` + regression JVM unit tests pass cleanly.
 
 ### Phase 4 — Adaptive Tablet Polish, Transitions, Accessibility & Final Verification
-- [ ] Add smooth, deterministic `AnimatedContent` / horizontal slide-fade transitions between `MenuSection.ROOT` and sub-screens (keeping all sizing deterministic and zero frame drops during playback).
+- [ ] Add smooth, deterministic transitions between `MenuSection.ROOT` and all 5 sub-screens (keeping sizing deterministic and zero frame drops during playback).
 - [ ] Audit adaptive tablet/foldable ergonomics (`Modifier.widthIn(max = 840.dp)` applied *before* `.fillMaxWidth()`, `NavigationRail` parity, `MiniPlayerBar` bottom clearance across every Menu sub-screen).
 - [ ] Audit accessibility & testability: verify all user-facing strings live in `res/values/strings.xml`, every interactive control has `>= 48.dp` touch target, meaningful `contentDescription`, and unique `snake_case` `Modifier.testTag(...)`.
 - [ ] Update `/AGENTS.md` and this blueprint's status header to `Complete (4 of 4 Phases Complete)`.
@@ -153,4 +161,5 @@
 
 | Date | Phase | Status | Notes |
 | :--- | :--- | :--- | :--- |
-| 2026-12-14 | Blueprint | Approved | Locked 3-tab bottom bar (`Library`, `Downloads`, `Menu`), editorial drill-down Menu Command Center, 4 focused sub-screens, and 4-phase delivery plan. |
+| 2026-12-14 | Blueprint | Approved | Locked initial Menu Hub & 4-phase plan. |
+| 2026-12-14 | Blueprint | Updated | Updated plan to also move `Downloads` into `Menu` (under *Media & Storage* with live active-download badge roll-up on the `Menu` tab), reserving 2 clean bottom bar slots for future primary tabs (`Library` · `Future 1` · `Future 2` · `Menu`). |
