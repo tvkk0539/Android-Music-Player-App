@@ -421,46 +421,46 @@ fun TrackDetailsBottomSheet(
                 }
             }
 
-            // Section 2: Audiophile Technical Telemetry Grid (2x2)
-            DetailsSectionHeader(title = stringResource(R.string.track_details_specs_section))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SpecMetricTile(
-                        label = "FORMAT",
-                        value = formatTierLabel,
-                        accent = if (track.isHiRes) ext.hiResGold else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                    SpecMetricTile(
-                        label = "RESOLUTION",
-                        value = resolutionValue,
-                        accent = if (track.isHiRes) ext.hiResGold else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
+            // Section 3: Audiophile Technical Telemetry Grid (3x2 adaptive)
+            val specTiles = buildList<Triple<String, String, Color>> {
+                val hiResAccent = if (track.isHiRes) ext.hiResGold else MaterialTheme.colorScheme.onSurface
+                val defaultAccent = MaterialTheme.colorScheme.onSurface
+
+                add(Triple("FORMAT", formatTierLabel, hiResAccent))
+                add(Triple("BITRATE", bitrateValue, defaultAccent))
+                if (track.bitDepth > 0) {
+                    add(Triple("BIT DEPTH", "${track.bitDepth}-bit", hiResAccent))
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                if (track.sampleRateHz > 0) {
+                    add(Triple("SAMPLE RATE", TrackEntity.formatSampleRateKhz(track.sampleRateHz), hiResAccent))
+                }
+                add(Triple("CHANNELS", channelLabel, defaultAccent))
+                if (track.fileSizeBytes > 0L) {
+                    add(Triple("FILE SIZE", formatFileSize(track.fileSizeBytes), defaultAccent))
+                }
+            }
+
+            DetailsSectionHeader(title = stringResource(R.string.track_details_specs_section))
+            SelectionContainer {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.testTag("track_details_specs_grid")
                 ) {
-                    SpecMetricTile(
-                        label = "BITRATE",
-                        value = bitrateValue,
-                        accent = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                    SpecMetricTile(
-                        label = "CHANNELS & SIZE",
-                        value = if (track.fileSizeBytes > 0L) {
-                            "$channelLabel · ${formatFileSize(track.fileSizeBytes)}"
-                        } else {
-                            channelLabel
-                        },
-                        accent = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
+                    specTiles.chunked(2).forEach { rowTiles ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowTiles.forEach { (label, value, accent) ->
+                                SpecMetricTile(
+                                    label = label,
+                                    value = value,
+                                    accent = accent,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
