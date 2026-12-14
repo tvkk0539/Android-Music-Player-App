@@ -18,7 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlaybackQueueItemEntity::class,
         VaultTrackLinkEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class PureBitDatabase : RoomDatabase() {
@@ -71,6 +71,16 @@ abstract class PureBitDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive upgrade from v2 → v3.
+         * Adds `composer` metadata column to `tracks` while preserving 100% of existing rows.
+         */
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `composer` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): PureBitDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -78,7 +88,7 @@ abstract class PureBitDatabase : RoomDatabase() {
                     PureBitDatabase::class.java,
                     "purebit_library.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

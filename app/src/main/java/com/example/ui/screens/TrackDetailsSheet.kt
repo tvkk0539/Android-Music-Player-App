@@ -45,12 +45,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.audio.AudioTagInspector
+import com.example.audio.ExtendedAudioTags
 import com.example.audio.PlaybackUiState
 import com.example.audio.SignalPathState
 import com.example.data.local.TrackEntity
@@ -87,10 +90,37 @@ fun TrackDetailsBottomSheet(
 ) {
     val track = current.track
     val ext = LocalPureBitColors.current
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isExternal = ExternalAudioResolver.isTransientExternalTrack(track)
     val effectiveDurationMs = playback.durationMs.takeIf { it > 0L } ?: track.durationMs
+
+    // Fast on-demand single-file tag enrichment so Composer, Disc #, Release Date,
+    // Track/Disc Totals, and Label appear immediately even on previously scanned tracks.
+    var liveTags by remember(track.id, current.download?.localFilePath) {
+        mutableStateOf(ExtendedAudioTags())
+    }
+    LaunchedEffect(track.id, current.download?.localFilePath) {
+        liveTags = AudioTagInspector.inspectTrack(context, current)
+    }
+
+    val effectiveAlbumArtist = track.albumArtist.ifBlank { liveTags.albumArtist }
+    val effectiveComposer = track.composer.ifBlank { liveTags.composer }
+    val effectiveGenre = track.genre.ifBlank { liveTags.genre }
+    val effectiveYear = track.year.takeIf { it > 0 } ?: liveTags.year
+    val effectiveReleaseDate = liveTags.releaseDate.ifBlank {
+        if (effectiveYear > 0) effectiveYear.toString() else ""
+    }
+    val effectiveTrackNumber = track.trackNumber.takeIf { it > 0 } ?: liveTags.trackNumber
+    val effectiveTrackTotal = liveTags.trackTotal
+    val effectiveDiscNumber = when {
+        liveTags.discNumber > 0 -> liveTags.discNumber
+        track.discNumber > 1 -> track.discNumber
+        else -> 0
+    }
+    val effectiveDiscTotal = liveTags.discTotal
+    val effectiveLabel = liveTags.label
 
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
@@ -186,6 +216,15 @@ fun TrackDetailsBottomSheet(
                     onClick = {
                         val summary = buildTrackDetailsSummary(
                             track = track,
+                            albumArtist = effectiveAlbumArtist,
+                            composer = effectiveComposer,
+                            genre = effectiveGenre,
+                            releaseDate = effectiveReleaseDate,
+                            trackNumber = effectiveTrackNumber,
+                            trackTotal = effectiveTrackTotal,
+                            discNumber = effectiveDiscNumber,
+                            discTotal = effectiveDiscTotal,
+                            label = effectiveLabel,
                             durationMs = effectiveDurationMs,
                             resolution = resolutionValue,
                             bitrate = bitrateValue,
@@ -304,30 +343,55 @@ fun TrackDetailsBottomSheet(
                         HorizontalDivider(color = ext.hairlineBorder)
                         MetadataFieldRow(label = "ALBUM", value = track.album.ifBlank { "Unknown Album" })
 
-                        if (track.albumArtist.isNotBlank() &&
-                            !track.albumArtist.equals(track.artist, ignoreCase = true)
+                        if (effectiveAlbumArtist.isNotBlank() &&
+                            !effectiveAlbumArtist.equals(track.artist, ignoreCase = true)
                         ) {
                             HorizontalDivider(color = ext.hairlineBorder)
-                            MetadataFieldRow(label = "ALBUM ARTIST", value = track.albumArtist)
+                            MetadataFieldRow(label = "ALBUM ARTIST", value = effectiveAlbumArtist)
                         }
 
-                        if (track.genre.isNotBlank()) {
+                        if (effectiveComposer.isNotBlank()) {
                             HorizontalDivider(color = ext.hairlineBorder)
-                            MetadataFieldRow(label = "GENRE", value = track.genre)
+                            MetadataFieldRow(label = "COMPOSER", value = effectiveComposer)
+                        }
+
+                        if (effectiveGenre.isNotBlank()) {
+                            HorizontalDivider(color = ext.hairlineBorder)
+                            MetadataFieldRow(label = "GENRE", value = effectiveGenre)
+                        }
+
+                        if (effectiveLabel.isNotBlank()) {
+                            HorizontalDivider(color = ext.hairlineBorder)
+                            MetadataFieldRow(label = "LABEL / PUBLISHER", value = effectiveLabel)
                         }
 
                         val catalogParts = buildList {
-                            if (track.year > 0) add("Year ${track.year}")
-                            if (track.trackNumber > 0) {
-                                val discPart = if (track.discNumber > 1) " · Disc ${track.discNumber}" else ""
-                                add("Track ${track.trackNumber}$discPart")
+                            if (effectiveReleaseDate.isNotBlank()) {
+                                val labelPrefix = if (effectiveReleaseDate.length > 4) "Released " else "Year "
+                                add("$labelPrefix$effectiveReleaseDate")
+                            }
+                            if (effectiveTrackNumber > 0) {
+                                val trackText = if (effectiveTrackTotal > 0) {
+                                    "Track $effectiveTrackNumber of $effectiveTrackTotal"
+                                } else {
+                                    "Track $effectiveTrackNumber"
+                                }
+                                add(trackText)
+                            }
+                            if (effectiveDiscNumber > 0) {
+                                val discText = if (effectiveDiscTotal > 0) {
+                                    "Disc $effectiveDiscNumber of $effectiveDiscTotal"
+                                } else {
+                                    "Disc $effectiveDiscNumber"
+                                }
+                                add(discText)
                             }
                             if (effectiveDurationMs > 0L) add(formatDuration(effectiveDurationMs))
                         }
                         if (catalogParts.isNotEmpty()) {
                             HorizontalDivider(color = ext.hairlineBorder)
                             MetadataFieldRow(
-                                label = "RELEASE & LENGTH",
+                                label = "RELEASE, DISC & LENGTH",
                                 value = catalogParts.joinToString("  ·  ")
                             )
                         }
@@ -540,6 +604,15 @@ private fun DetailsStatusChip(
 
 private fun buildTrackDetailsSummary(
     track: TrackEntity,
+    albumArtist: String,
+    composer: String,
+    genre: String,
+    releaseDate: String,
+    trackNumber: Int,
+    trackTotal: Int,
+    discNumber: Int,
+    discTotal: Int,
+    label: String,
     durationMs: Long,
     resolution: String,
     bitrate: String,
@@ -550,12 +623,19 @@ private fun buildTrackDetailsSummary(
     appendLine("Title: ${track.title}")
     appendLine("Artist: ${track.artist}")
     appendLine("Album: ${track.album}")
-    if (track.albumArtist.isNotBlank() && !track.albumArtist.equals(track.artist, ignoreCase = true)) {
-        appendLine("Album Artist: ${track.albumArtist}")
+    if (albumArtist.isNotBlank() && !albumArtist.equals(track.artist, ignoreCase = true)) {
+        appendLine("Album Artist: $albumArtist")
     }
-    if (track.genre.isNotBlank()) appendLine("Genre: ${track.genre}")
-    if (track.year > 0) appendLine("Year: ${track.year}")
-    if (track.trackNumber > 0) appendLine("Track: ${track.trackNumber}")
+    if (composer.isNotBlank()) appendLine("Composer: $composer")
+    if (genre.isNotBlank()) appendLine("Genre: $genre")
+    if (label.isNotBlank()) appendLine("Label: $label")
+    if (releaseDate.isNotBlank()) appendLine("Release Date: $releaseDate")
+    if (trackNumber > 0) {
+        appendLine("Track: " + if (trackTotal > 0) "$trackNumber/$trackTotal" else "$trackNumber")
+    }
+    if (discNumber > 0) {
+        appendLine("Disc: " + if (discTotal > 0) "$discNumber/$discTotal" else "$discNumber")
+    }
     if (durationMs > 0L) appendLine("Duration: ${formatDuration(durationMs)}")
     appendLine("Format: ${track.codec.uppercase(Locale.US)} · $resolution · $bitrate · $channels")
     if (track.fileSizeBytes > 0L) appendLine("Size: ${formatFileSize(track.fileSizeBytes)}")

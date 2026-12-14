@@ -6,7 +6,9 @@ import android.net.Uri
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.example.audio.AudioHeaderParser
+import com.example.audio.AudioTagInspector
 import com.example.audio.EmbeddedArtworkExtractor
+import com.example.audio.ExtendedAudioTags
 import com.example.data.local.MediaSourceEntity
 import com.example.data.local.SourceType
 import com.example.data.local.TrackEntity
@@ -153,7 +155,9 @@ class LocalFolderScanner(
         var artist = "Unknown Artist"
         var album = parentFolderName.ifBlank { "Local Library" }
         var albumArtist = ""
+        var composer = ""
         var trackNumber = parseLeadingTrackNumber(fileName)
+        var discNumber = 1
         var year = 0
         var genre = ""
         var durationMs = parsedHeader.durationMs
@@ -161,6 +165,7 @@ class LocalFolderScanner(
         var sampleRateHz = parsedHeader.sampleRateHz
         var bitDepth = parsedHeader.bitDepth
         var artworkPath: String? = null
+        var extractedTags = ExtendedAudioTags()
 
         try {
             retriever.setDataSource(context, uri)
@@ -170,14 +175,25 @@ class LocalFolderScanner(
                 ?.takeIf { it.isNotBlank() }?.let { artist = it.trim() }
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
                 ?.takeIf { it.isNotBlank() }?.let { album = it.trim() }
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
-                ?.takeIf { it.isNotBlank() }?.let { albumArtist = it.trim() }
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
-                ?.substringBefore('/')?.trim()?.toIntOrNull()?.let { trackNumber = it }
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
-                ?.take(4)?.toIntOrNull()?.let { year = it }
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
-                ?.takeIf { it.isNotBlank() }?.let { genre = it.trim() }
+
+            extractedTags = AudioTagInspector.extractFromRetriever(retriever)
+            if (extractedTags.needsBinaryFallback()) {
+                val binaryTags = runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        AudioTagInspector.parseStreamTags(stream)
+                    }
+                }.getOrNull()
+                if (binaryTags != null) {
+                    extractedTags = AudioTagInspector.merge(extractedTags, binaryTags)
+                }
+            }
+
+            if (extractedTags.albumArtist.isNotBlank()) albumArtist = extractedTags.albumArtist
+            if (extractedTags.composer.isNotBlank()) composer = extractedTags.composer
+            if (extractedTags.trackNumber > 0) trackNumber = extractedTags.trackNumber
+            if (extractedTags.discNumber > 0) discNumber = extractedTags.discNumber
+            if (extractedTags.year > 0) year = extractedTags.year
+            if (extractedTags.genre.isNotBlank()) genre = extractedTags.genre
             if (durationMs <= 0L) {
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                     ?.toLongOrNull()?.let { durationMs = it }
@@ -249,7 +265,9 @@ class LocalFolderScanner(
             artist = artist,
             album = album,
             albumArtist = albumArtist,
+            composer = composer,
             trackNumber = trackNumber,
+            discNumber = discNumber,
             year = year,
             genre = genre,
             durationMs = durationMs,
