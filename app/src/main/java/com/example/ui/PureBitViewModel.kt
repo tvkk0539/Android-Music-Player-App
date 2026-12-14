@@ -51,6 +51,7 @@ import com.example.source.opensubsonic.OpenSubsonicAuthSigner
 import com.example.source.opensubsonic.OpenSubsonicPlaylistSummary
 import com.example.source.opensubsonic.OpenSubsonicServerInfo
 import com.example.source.opensubsonic.OpenSubsonicServerInspection
+import com.example.source.opensubsonic.OpenSubsonicStarSyncOutcome
 import com.example.source.opensubsonic.OpenSubsonicUrlUpdateResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -411,12 +412,18 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
 
     private fun syncOpenSubsonicFavoriteAsync(track: TrackEntity, starred: Boolean) {
         viewModelScope.launch {
-            openSubsonicSyncEngine.syncTrackStarToServer(track, starred).onFailure { err ->
-                val safeMsg = OpenSubsonicAuthSigner.redactUrl(
-                    err.localizedMessage ?: "server unreachable"
-                )
-                _snackbarEvents.tryEmit("Saved locally · server star sync deferred ($safeMsg)")
-            }
+            openSubsonicSyncEngine.syncTrackStarWithOutbox(track, starred)
+                .onSuccess { outcome ->
+                    if (outcome == OpenSubsonicStarSyncOutcome.QUEUED_OFFLINE) {
+                        _snackbarEvents.tryEmit("Saved locally · queued to sync on next server Sync")
+                    }
+                }
+                .onFailure { err ->
+                    val safeMsg = OpenSubsonicAuthSigner.redactUrl(
+                        err.localizedMessage ?: "server unreachable"
+                    )
+                    _snackbarEvents.tryEmit("Saved locally · server star sync skipped ($safeMsg)")
+                }
         }
     }
 

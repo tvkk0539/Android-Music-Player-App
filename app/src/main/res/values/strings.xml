@@ -218,5 +218,7 @@
     <string name="opensubsonic_inspector_star_sync_section">FAVORITES &amp; SERVER SYNC</string>
     <string name="opensubsonic_inspector_star_sync_title">Two-Way Star Sync</string>
     <string name="opensubsonic_inspector_star_sync_subtitle">Off by default. When enabled, favoriting tracks asynchronously sends /rest/star or /rest/unstar to this server and merges server stars during rescan.</string>
+    <string name="opensubsonic_inspector_star_sync_pending">%1$d QUEUED FOR NEXT SYNC</string>
     <string name="opensubsonic_inspector_collection_badge">COLLECTION</string>
+    <string name="cd_album_edition_badge">Edition: %1$s</string>
 </resources>

@@ -32,6 +32,7 @@ data class OpenSubsonicServerInspection(
     val authMode: OpenSubsonicAuthMode,
     val discoveryUrl: String = "",
     val twoWayStarSyncEnabled: Boolean = false,
+    val pendingStarOutboxCount: Int = 0,
     val indexedTrackCount: Int,
     val indexedAlbumCount: Int,
     val indexedArtistCount: Int,
@@ -145,7 +146,8 @@ object OpenSubsonicTrackMapper {
         song: OpenSubsonicSong,
         prior: TrackEntity? = null,
         nowMs: Long = System.currentTimeMillis(),
-        mergeServerStarred: Boolean = false
+        mergeServerStarred: Boolean = false,
+        suppressInboundStar: Boolean = false
     ): TrackEntity {
         val trackId = trackIdFor(source.id, song.id)
         val unsignedStreamUrl = OpenSubsonicAuthSigner.buildUnsignedStreamUrl(
@@ -229,7 +231,7 @@ object OpenSubsonicTrackMapper {
             fileSizeBytes = song.sizeBytes.coerceAtLeast(0L),
             isLossless = isLossless,
             isHiRes = isHiRes,
-            isFavorite = if (mergeServerStarred) {
+            isFavorite = if (mergeServerStarred && !suppressInboundStar) {
                 (prior?.isFavorite ?: false) || song.isStarred
             } else {
                 prior?.isFavorite ?: false
@@ -447,6 +449,13 @@ class OpenSubsonicSyncEngine(
         runCatching {
             val credentials = resolveCredentials(source, explicitCredentials)
 
+            // Step A: Replay any queued offline star/unstar operations BEFORE pulling catalog updates
+            val replayResult = replayPendingStars(
+                source = source,
+                credentials = credentials,
+                onProgress = onProgress
+            )
+
             onProgress(
                 ScanProgress(
                     isScanning = true,
@@ -481,7 +490,8 @@ class OpenSubsonicSyncEngine(
                     song = song,
                     prior = priorMap[expectedId],
                     nowMs = nowMs,
-                    mergeServerStarred = credentials.twoWayStarSyncEnabled
+                    mergeServerStarred = credentials.twoWayStarSyncEnabled,
+                    suppressInboundStar = replayResult.failedUnstarSongIds.contains(song.id)
                 )
             }
 
@@ -543,12 +553,15 @@ class OpenSubsonicSyncEngine(
                 emptyList()
             }
 
+            val pendingOutboxCount = repository.preferences.getPendingOpenSubsonicStarCount(source.id)
+
             OpenSubsonicServerInspection(
                 source = source,
                 serverInfo = serverInfo,
                 authMode = credentials.authMode,
                 discoveryUrl = credentials.discoveryUrl,
                 twoWayStarSyncEnabled = credentials.twoWayStarSyncEnabled,
+                pendingStarOutboxCount = pendingOutboxCount,
                 indexedTrackCount = indexedTracks.size,
                 indexedAlbumCount = albumCount,
                 indexedArtistCount = artistCount,
@@ -761,55 +774,160 @@ class OpenSubsonicSyncEngine(
     }
 
     /**
+     * Replays any queued offline `/rest/star` or `/rest/unstar` operations for [source]
+     * against [credentials] (strictly no-op if Two-Way Star Sync is OFF or the outbox is empty).
+     *
+     * Succeeded entries and permanently missing songs (Subsonic code 70) are removed immediately;
+     * transient network failures remain queued for the next sync while recording failed unstar IDs
+     * so stale server star flags cannot revert local unfavorites during the same sync pass.
+     */
+    suspend fun replayPendingStars(
+        source: MediaSourceEntity,
+        credentials: OpenSubsonicCredentials,
+        onProgress: (ScanProgress) -> Unit = {}
+    ): OpenSubsonicOutboxReplayResult = withContext(Dispatchers.IO) {
+        if (!credentials.twoWayStarSyncEnabled) {
+            return@withContext OpenSubsonicOutboxReplayResult()
+        }
+        val pending = repository.preferences.getPendingOpenSubsonicStars(source.id)
+        if (pending.isEmpty()) {
+            return@withContext OpenSubsonicOutboxReplayResult()
+        }
+
+        onProgress(
+            ScanProgress(
+                isScanning = true,
+                sourceName = source.name,
+                scannedFiles = 0,
+                currentFileName = "Syncing ${pending.size} pending favorite${if (pending.size == 1) "" else "s"}..."
+            )
+        )
+
+        var replayed = 0
+        var failed = 0
+        var droppedDead = 0
+        val failedUnstars = HashSet<String>()
+
+        for (entry in pending) {
+            val attempt = runCatching {
+                if (entry.starred) {
+                    client.starSong(credentials, entry.songId)
+                } else {
+                    client.unstarSong(credentials, entry.songId)
+                }
+            }
+            if (attempt.isSuccess) {
+                repository.preferences.removePendingOpenSubsonicStar(source.id, entry.songId)
+                replayed++
+            } else {
+                val err = attempt.exceptionOrNull()
+                val subsonicCode = (err as? OpenSubsonicException)?.subsonicCode
+                if (subsonicCode == 70) {
+                    // Track no longer exists on server — drop dead entry so it does not retry forever
+                    repository.preferences.removePendingOpenSubsonicStar(source.id, entry.songId)
+                    droppedDead++
+                } else {
+                    failed++
+                    if (!entry.starred) {
+                        failedUnstars.add(entry.songId)
+                    }
+                    Log.w(
+                        TAG,
+                        "Pending OpenSubsonic ${if (entry.starred) "star" else "unstar"} replay failed for song ${entry.songId}: " +
+                            OpenSubsonicAuthSigner.redactUrl(err?.message.orEmpty())
+                    )
+                }
+            }
+        }
+
+        OpenSubsonicOutboxReplayResult(
+            replayedCount = replayed,
+            failedCount = failed,
+            droppedDeadCount = droppedDead,
+            failedUnstarSongIds = failedUnstars
+        )
+    }
+
+    /**
      * Asynchronously pushes a local favorite change (`/rest/star` or `/rest/unstar`) back to
      * the track's OpenSubsonic server ONLY when the user has explicitly opted in for that server.
      *
-     * Returns `Result.success(false)` with zero network traffic for local tracks, non-OpenSubsonic
-     * sources, or servers with Two-Way Star Sync left OFF (the default).
+     * When the server is offline or a rotating tunnel has expired, queues the coalesced
+     * `(sourceId, songId, starred)` entry in [PureBitPreferences] to replay on the next Sync.
      */
-    suspend fun syncTrackStarToServer(
+    suspend fun syncTrackStarWithOutbox(
         track: TrackEntity,
         starred: Boolean
-    ): Result<Boolean> = withContext(Dispatchers.IO) {
+    ): Result<OpenSubsonicStarSyncOutcome> = withContext(Dispatchers.IO) {
         runCatching {
             if (!OpenSubsonicDownloadResolver.isOpenSubsonicTrack(track)) {
-                return@runCatching false
+                return@runCatching OpenSubsonicStarSyncOutcome.SKIPPED_DISABLED
             }
             val songId = OpenSubsonicAuthSigner.extractSongIdFromUrl(track.streamUri)
-                ?: return@runCatching false
+                ?: return@runCatching OpenSubsonicStarSyncOutcome.SKIPPED_DISABLED
 
             val sourceBaseUrl = repository.getAllSourcesOnce()
                 .firstOrNull { it.id == track.sourceId && it.type == SourceType.OPENSUBSONIC }
                 ?.rootUri
                 ?: runCatching { OpenSubsonicAuthSigner.normalizeBaseUrl(track.streamUri) }.getOrNull()
-                ?: return@runCatching false
+                ?: return@runCatching OpenSubsonicStarSyncOutcome.SKIPPED_DISABLED
 
             val credentials = repository.preferences.getCachedOpenSubsonicCredentialsByBaseUrl(sourceBaseUrl)
                 ?: run {
                     repository.preferences.preloadAuthCache()
                     repository.preferences.getCachedOpenSubsonicCredentialsByBaseUrl(sourceBaseUrl)
                 }
-                ?: return@runCatching false
+                ?: return@runCatching OpenSubsonicStarSyncOutcome.SKIPPED_DISABLED
 
             if (!credentials.twoWayStarSyncEnabled) {
-                return@runCatching false
+                return@runCatching OpenSubsonicStarSyncOutcome.SKIPPED_DISABLED
             }
 
-            if (starred) {
-                client.starSong(credentials, songId)
-            } else {
-                client.unstarSong(credentials, songId)
+            val attempt = runCatching {
+                if (starred) {
+                    client.starSong(credentials, songId)
+                } else {
+                    client.unstarSong(credentials, songId)
+                }
             }
-            true
-        }.onFailure { err ->
-            Log.w(
-                TAG,
-                "Outbound OpenSubsonic ${if (starred) "star" else "unstar"} skipped for '${track.title}': " +
-                    OpenSubsonicAuthSigner.redactUrl(err.message.orEmpty())
-            )
+            if (attempt.isSuccess) {
+                repository.preferences.removePendingOpenSubsonicStar(track.sourceId, songId)
+                OpenSubsonicStarSyncOutcome.SYNCED_NOW
+            } else {
+                val err = attempt.exceptionOrNull()
+                val subsonicCode = (err as? OpenSubsonicException)?.subsonicCode
+                if (subsonicCode == 70) {
+                    repository.preferences.removePendingOpenSubsonicStar(track.sourceId, songId)
+                    throw sanitizeThrowable(err)
+                }
+                repository.preferences.enqueuePendingOpenSubsonicStar(
+                    PendingOpenSubsonicStar(
+                        sourceId = track.sourceId,
+                        songId = songId,
+                        starred = starred
+                    )
+                )
+                Log.w(
+                    TAG,
+                    "Queued offline OpenSubsonic ${if (starred) "star" else "unstar"} for '${track.title}': " +
+                        OpenSubsonicAuthSigner.redactUrl(err?.message.orEmpty())
+                )
+                OpenSubsonicStarSyncOutcome.QUEUED_OFFLINE
+            }
         }.recoverCatching { err ->
             throw sanitizeThrowable(err)
         }
+    }
+
+    /**
+     * Compatibility wrapper returning `true` when synced immediately, or `false` when disabled
+     * or deferred into the offline pending outbox.
+     */
+    suspend fun syncTrackStarToServer(
+        track: TrackEntity,
+        starred: Boolean
+    ): Result<Boolean> = syncTrackStarWithOutbox(track, starred).map { outcome ->
+        outcome == OpenSubsonicStarSyncOutcome.SYNCED_NOW
     }
 
     private suspend fun resolveCredentials(

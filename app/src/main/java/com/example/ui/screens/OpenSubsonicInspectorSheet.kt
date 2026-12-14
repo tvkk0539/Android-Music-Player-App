@@ -513,7 +513,7 @@ private fun InspectorContentBody(
                 )
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = stringResource(R.string.opensubsonic_inspector_star_sync_title),
@@ -525,6 +525,24 @@ private fun InspectorContentBody(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (inspection.twoWayStarSyncEnabled && inspection.pendingStarOutboxCount > 0) {
+                        Surface(
+                            color = ext.hiResGoldContainer,
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(0.75.dp, ext.hiResGold.copy(alpha = 0.50f)),
+                            modifier = Modifier.testTag("inspector_pending_stars_badge")
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.opensubsonic_inspector_star_sync_pending,
+                                    inspection.pendingStarOutboxCount
+                                ),
+                                style = MonoSpecStyle,
+                                color = ext.hiResGold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
                 Switch(
                     checked = inspection.twoWayStarSyncEnabled,

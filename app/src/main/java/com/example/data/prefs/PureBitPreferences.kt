@@ -11,6 +11,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.source.opensubsonic.OpenSubsonicAuthMode
 import com.example.source.opensubsonic.OpenSubsonicAuthSigner
 import com.example.source.opensubsonic.OpenSubsonicCredentials
+import com.example.source.opensubsonic.PendingOpenSubsonicStar
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -171,6 +172,125 @@ class PureBitPreferences(private val context: Context) {
         }
     }
 
+    /**
+     * Enqueues or coalesces (last-write-wins) an offline pending star/unstar operation keyed by
+     * immutable `(sourceId, songId)` so rotating tunnel URLs never orphan queued changes.
+     */
+    suspend fun enqueuePendingOpenSubsonicStar(entry: PendingOpenSubsonicStar) {
+        val cleanSourceId = entry.sourceId.trim()
+        val cleanSongId = entry.songId.trim()
+        if (cleanSourceId.isEmpty() || cleanSongId.isEmpty()) return
+
+        context.pureBitDataStore.edit { prefs ->
+            val currentMap = decodePendingStarsMap(prefs[KEY_OPENSUBSONIC_PENDING_STARS])
+            currentMap[pendingStarKey(cleanSourceId, cleanSongId)] = entry.copy(
+                sourceId = cleanSourceId,
+                songId = cleanSongId
+            )
+            // Defensive cap: prune oldest entries if outbox ever exceeds safety limit
+            if (currentMap.size > MAX_PENDING_STAR_ENTRIES) {
+                val overflow = currentMap.size - MAX_PENDING_STAR_ENTRIES
+                currentMap.entries
+                    .sortedBy { it.value.updatedAtMs }
+                    .take(overflow)
+                    .forEach { currentMap.remove(it.key) }
+            }
+            prefs[KEY_OPENSUBSONIC_PENDING_STARS] = encodePendingStarsMap(currentMap)
+        }
+    }
+
+    suspend fun removePendingOpenSubsonicStar(sourceId: String, songId: String) {
+        val cleanSourceId = sourceId.trim()
+        val cleanSongId = songId.trim()
+        if (cleanSourceId.isEmpty() || cleanSongId.isEmpty()) return
+
+        context.pureBitDataStore.edit { prefs ->
+            val currentMap = decodePendingStarsMap(prefs[KEY_OPENSUBSONIC_PENDING_STARS])
+            if (currentMap.remove(pendingStarKey(cleanSourceId, cleanSongId)) != null) {
+                if (currentMap.isEmpty()) {
+                    prefs.remove(KEY_OPENSUBSONIC_PENDING_STARS)
+                } else {
+                    prefs[KEY_OPENSUBSONIC_PENDING_STARS] = encodePendingStarsMap(currentMap)
+                }
+            }
+        }
+    }
+
+    suspend fun getPendingOpenSubsonicStars(sourceId: String): List<PendingOpenSubsonicStar> {
+        val cleanSourceId = sourceId.trim()
+        if (cleanSourceId.isEmpty()) return emptyList()
+        val prefs = context.pureBitDataStore.data.first()
+        return decodePendingStarsMap(prefs[KEY_OPENSUBSONIC_PENDING_STARS])
+            .values
+            .filter { it.sourceId == cleanSourceId }
+            .sortedWith(compareBy<PendingOpenSubsonicStar>({ it.updatedAtMs }, { it.songId }))
+    }
+
+    suspend fun getPendingOpenSubsonicStarCount(sourceId: String): Int =
+        getPendingOpenSubsonicStars(sourceId).size
+
+    suspend fun clearPendingOpenSubsonicStarsForSource(sourceId: String) {
+        val cleanSourceId = sourceId.trim()
+        if (cleanSourceId.isEmpty()) return
+
+        context.pureBitDataStore.edit { prefs ->
+            val currentMap = decodePendingStarsMap(prefs[KEY_OPENSUBSONIC_PENDING_STARS])
+            val keysToRemove = currentMap.entries
+                .filter { it.value.sourceId == cleanSourceId }
+                .map { it.key }
+            if (keysToRemove.isNotEmpty()) {
+                keysToRemove.forEach { currentMap.remove(it) }
+                if (currentMap.isEmpty()) {
+                    prefs.remove(KEY_OPENSUBSONIC_PENDING_STARS)
+                } else {
+                    prefs[KEY_OPENSUBSONIC_PENDING_STARS] = encodePendingStarsMap(currentMap)
+                }
+            }
+        }
+    }
+
+    private fun pendingStarKey(sourceId: String, songId: String): String = "$sourceId|$songId"
+
+    private fun encodePendingStarsMap(map: Map<String, PendingOpenSubsonicStar>): String {
+        val root = JSONObject()
+        map.forEach { (key, item) ->
+            root.put(
+                key,
+                JSONObject().apply {
+                    put("src", item.sourceId)
+                    put("id", item.songId)
+                    put("st", item.starred)
+                    put("ts", item.updatedAtMs)
+                }
+            )
+        }
+        return root.toString()
+    }
+
+    private fun decodePendingStarsMap(raw: String?): MutableMap<String, PendingOpenSubsonicStar> {
+        val result = LinkedHashMap<String, PendingOpenSubsonicStar>()
+        if (raw.isNullOrBlank()) return result
+        runCatching {
+            val root = JSONObject(raw)
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val obj = root.optJSONObject(key) ?: continue
+                val src = obj.optString("src", "").trim()
+                val id = obj.optString("id", "").trim()
+                if (src.isEmpty() || id.isEmpty()) continue
+                val entry = PendingOpenSubsonicStar(
+                    sourceId = src,
+                    songId = id,
+                    starred = obj.optBoolean("st", false),
+                    updatedAtMs = obj.optLong("ts", 0L)
+                )
+                result[pendingStarKey(src, id)] = entry
+            }
+        }
+        return result
+    }
+
     private fun encodeOpenSubsonicCredentials(credentials: OpenSubsonicCredentials): String {
         return JSONObject().apply {
             put("u", credentials.username)
@@ -283,6 +403,8 @@ class PureBitPreferences(private val context: Context) {
         private val KEY_LAST_VAULT_BACKUP_LABEL = stringPreferencesKey("last_vault_backup_label")
         private val KEY_GDRIVE_EMAIL = stringPreferencesKey("gdrive_account_email")
         private val KEY_GDRIVE_NAME = stringPreferencesKey("gdrive_account_name")
+        private const val MAX_PENDING_STAR_ENTRIES = 2_000
         private val KEY_OPENSUBSONIC_LYRICS_FALLBACK = booleanPreferencesKey("opensubsonic_server_lyrics_fallback")
+        private val KEY_OPENSUBSONIC_PENDING_STARS = stringPreferencesKey("opensubsonic_pending_stars_json")
     }
 }

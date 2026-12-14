@@ -51,9 +51,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
@@ -62,6 +69,7 @@ import com.example.audio.SignalPathState
 import com.example.data.local.DownloadStatus
 import com.example.data.local.TrackOrigin
 import com.example.data.local.TrackWithDownload
+import com.example.ui.screens.ParsedAlbumEdition
 import com.example.ui.theme.LocalPureBitColors
 import com.example.ui.theme.MonoSpecStyle
 import java.io.File
@@ -173,6 +181,67 @@ fun AudioSpecBadge(
             text = label,
             style = MonoSpecStyle,
             color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+/**
+ * Subtle editorial mono pill badge for parsed Neon Archive `[Provider · Quality]` album editions
+ * (e.g. `Qobuz · 24B/96kHz FLAC`, `Apple · E-AC-3`). Uses a single [buildAnnotatedString] text node
+ * so provider accenting stays sharp while long specs ellipsize gracefully on compact 2-column cards.
+ */
+@Composable
+fun AlbumEditionPill(
+    edition: ParsedAlbumEdition,
+    isHiRes: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val provider = edition.provider ?: return
+    val quality = edition.qualitySpec ?: return
+    val pillLabel = edition.pillLabel ?: return
+    val ext = LocalPureBitColors.current
+
+    val containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+    val borderColor = if (isHiRes) {
+        ext.hiResGold.copy(alpha = 0.36f)
+    } else {
+        ext.hairlineBorder
+    }
+    val providerColor = if (isHiRes) {
+        ext.hiResGold
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    val separatorColor = ext.mutedText
+    val qualityColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val accessibilityLabel = stringResource(R.string.cd_album_edition_badge, pillLabel)
+
+    val annotated = remember(provider, quality, providerColor, separatorColor, qualityColor) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = providerColor, fontWeight = FontWeight.SemiBold)) {
+                append(provider)
+            }
+            withStyle(SpanStyle(color = separatorColor)) {
+                append(" · ")
+            }
+            withStyle(SpanStyle(color = qualityColor)) {
+                append(quality)
+            }
+        }
+    }
+
+    Surface(
+        modifier = modifier.semantics { contentDescription = accessibilityLabel },
+        color = containerColor,
+        shape = RoundedCornerShape(4.dp),
+        border = BorderStroke(0.75.dp, borderColor)
+    ) {
+        Text(
+            text = annotated,
+            style = MonoSpecStyle.copy(fontSize = 10.sp, lineHeight = 13.sp, letterSpacing = 0.35.sp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

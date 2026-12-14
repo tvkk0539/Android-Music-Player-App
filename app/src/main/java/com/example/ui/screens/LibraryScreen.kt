@@ -90,6 +90,7 @@ import com.example.data.vault.VaultResolvedTrack
 import com.example.source.ScanProgress
 import com.example.ui.PureBitViewModel
 import com.example.ui.components.AlbumArtwork
+import com.example.ui.components.AlbumEditionPill
 import com.example.ui.components.AudioSpecBadge
 import com.example.ui.components.SignalPathPill
 import com.example.ui.components.TrackListItem
@@ -595,6 +596,9 @@ fun LibraryScreen(
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             items(filteredAlbums, key = { "${it.album}_${it.artist}" }) { album ->
+                                val parsedEdition = remember(album.album) {
+                                    AlbumEditionBadgeParser.parse(album.album)
+                                }
                                 Surface(
                                     onClick = { drilldown = LibraryDrilldown.Album(album) },
                                     color = MaterialTheme.colorScheme.surface,
@@ -612,7 +616,7 @@ fun LibraryScreen(
                                         )
                                         Spacer(modifier = Modifier.height(10.dp))
                                         Text(
-                                            text = album.album,
+                                            text = parsedEdition.baseTitle,
                                             style = MaterialTheme.typography.titleMedium,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
@@ -625,6 +629,14 @@ fun LibraryScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        if (parsedEdition.hasEditionTag) {
+                                            Spacer(modifier = Modifier.height(5.dp))
+                                            AlbumEditionPill(
+                                                edition = parsedEdition,
+                                                isHiRes = album.isHiRes,
+                                                modifier = Modifier.testTag("album_edition_pill_${album.album}")
+                                            )
+                                        }
                                         Spacer(modifier = Modifier.height(6.dp))
                                         Row(
                                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -980,8 +992,15 @@ private fun DrilldownView(
         }
     }
 
+    val parsedAlbumEdition = remember(drilldown) {
+        if (drilldown is LibraryDrilldown.Album) {
+            AlbumEditionBadgeParser.parse(drilldown.summary.album)
+        } else {
+            null
+        }
+    }
     val headerTitle = when (drilldown) {
-        is LibraryDrilldown.Album -> drilldown.summary.album
+        is LibraryDrilldown.Album -> parsedAlbumEdition?.baseTitle ?: drilldown.summary.album
         is LibraryDrilldown.Artist -> drilldown.summary.artist
         is LibraryDrilldown.Playlist -> drilldown.item.playlist.name
     }
@@ -1008,6 +1027,15 @@ private fun DrilldownView(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (drilldown is LibraryDrilldown.Album && parsedAlbumEdition?.hasEditionTag == true) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    AlbumEditionPill(
+                        edition = parsedAlbumEdition,
+                        isHiRes = drilldown.summary.isHiRes,
+                        modifier = Modifier.testTag("drilldown_album_edition_pill")
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                }
                 Text(
                     text = headerSubtitle,
                     style = MaterialTheme.typography.bodySmall,

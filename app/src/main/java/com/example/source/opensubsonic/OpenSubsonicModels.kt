@@ -193,6 +193,40 @@ data class OpenSubsonicLyricsPayload(
 )
 
 /**
+ * Queued outbound favorite change for an OpenSubsonic server whose Two-Way Star Sync is enabled,
+ * captured when the server is offline or its rotating tunnel URL has expired.
+ * Keyed by immutable `(sourceId, songId)` so it survives in-place URL rotations.
+ */
+data class PendingOpenSubsonicStar(
+    val sourceId: String,
+    val songId: String,
+    val starred: Boolean,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+/**
+ * Outcome of attempting an outbound OpenSubsonic favorite sync for a single track.
+ */
+enum class OpenSubsonicStarSyncOutcome {
+    /** Track is not OpenSubsonic or server has Two-Way Star Sync disabled (default OFF). */
+    SKIPPED_DISABLED,
+    /** Server accepted `/rest/star` or `/rest/unstar` immediately. */
+    SYNCED_NOW,
+    /** Server was unreachable; change was coalesced into the offline pending outbox for next Sync. */
+    QUEUED_OFFLINE
+}
+
+/**
+ * Summary returned after replaying queued offline star/unstar operations before catalog sync.
+ */
+data class OpenSubsonicOutboxReplayResult(
+    val replayedCount: Int = 0,
+    val failedCount: Int = 0,
+    val droppedDeadCount: Int = 0,
+    val failedUnstarSongIds: Set<String> = emptySet()
+)
+
+/**
  * Domain exception representing an OpenSubsonic / Subsonic protocol or transport failure.
  */
 class OpenSubsonicException(

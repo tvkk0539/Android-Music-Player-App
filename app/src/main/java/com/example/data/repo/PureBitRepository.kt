@@ -130,6 +130,7 @@ class PureBitRepository(
         preferences.removeAuthHeaderForBaseUrl(source.rootUri)
         if (source.type == com.example.data.local.SourceType.OPENSUBSONIC) {
             preferences.removeOpenSubsonicCredentials(source.rootUri)
+            preferences.clearPendingOpenSubsonicStarsForSource(source.id)
         }
         sourceDao.deleteSource(source.id)
     }
