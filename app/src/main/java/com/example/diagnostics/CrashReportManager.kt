@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Looper
 import android.util.Log
 import com.example.BuildConfig
+import com.example.source.opensubsonic.OpenSubsonicAuthSigner
 import java.io.File
 import java.io.FileOutputStream
 import java.io.PrintWriter
@@ -101,17 +102,30 @@ object CrashReportManager {
 
     /**
      * Records a privacy-safe diagnostic breadcrumb in the in-memory flight recorder ring buffer.
-     * Never pass passwords, auth headers, or private file paths here.
+     * Automatically redacts sensitive query parameters and authorization tokens.
      */
     fun recordBreadcrumb(category: String, message: String) {
         val ts = formatClockTime(System.currentTimeMillis())
-        val sanitized = message.replace('\n', ' ').take(180)
+        val sanitized = sanitizeDiagnosticText(message).replace('\n', ' ').take(180)
         val entry = "$ts [$category] $sanitized"
         synchronized(breadcrumbLock) {
             if (breadcrumbs.size >= MAX_BREADCRUMBS) {
                 breadcrumbs.removeFirst()
             }
             breadcrumbs.addLast(entry)
+        }
+    }
+
+    /**
+     * Crash-safe redactor removing OpenSubsonic auth tokens (`u`, `t`, `s`, `p`, `apiKey`),
+     * embedded URL userinfo, and `Authorization: Basic/Bearer ...` headers before persistence.
+     */
+    internal fun sanitizeDiagnosticText(raw: String): String {
+        if (raw.isEmpty()) return raw
+        return runCatching {
+            OpenSubsonicAuthSigner.redactUrl(raw)
+        }.getOrElse {
+            raw
         }
     }
 
@@ -299,14 +313,18 @@ object CrashReportManager {
         val fileName = "purebit_${severity.tag.lowercase(Locale.US)}_${fileStamp}_$reportId.txt"
 
         val rootCause = throwable?.let { findRootCause(it) }
-        val exceptionTitle = customTitle
-            ?: rootCause?.javaClass?.simpleName
-            ?: throwable?.javaClass?.simpleName
-            ?: "UnknownException"
-        val messagePreview = (customMessage
-            ?: rootCause?.localizedMessage
-            ?: throwable?.localizedMessage
-            ?: "No exception message provided")
+        val exceptionTitle = sanitizeDiagnosticText(
+            customTitle
+                ?: rootCause?.javaClass?.simpleName
+                ?: throwable?.javaClass?.simpleName
+                ?: "UnknownException"
+        )
+        val messagePreview = sanitizeDiagnosticText(
+            customMessage
+                ?: rootCause?.localizedMessage
+                ?: throwable?.localizedMessage
+                ?: "No exception message provided"
+        )
             .replace('\n', ' ')
             .trim()
             .take(220)
@@ -426,14 +444,14 @@ object CrashReportManager {
             if (liveSnapshot.isNotEmpty()) {
                 appendLine("--- LIVE AUDIO ENGINE & PLAYBACK CONTEXT ---")
                 liveSnapshot.forEach { (key, value) ->
-                    appendLine("$key: $value")
+                    appendLine("$key: ${sanitizeDiagnosticText(value)}")
                 }
                 appendLine()
             }
 
             if (breadcrumbSnapshot.isNotEmpty()) {
                 appendLine("--- FLIGHT RECORDER BREADCRUMBS (LATEST ${breadcrumbSnapshot.size}) ---")
-                breadcrumbSnapshot.forEach { line -> appendLine(line) }
+                breadcrumbSnapshot.forEach { line -> appendLine(sanitizeDiagnosticText(line)) }
                 appendLine()
             }
 
@@ -441,7 +459,7 @@ object CrashReportManager {
                 appendLine("--- STACK TRACE ---")
                 val sw = StringWriter()
                 PrintWriter(sw).use { pw -> throwable.printStackTrace(pw) }
-                append(sw.toString())
+                append(sanitizeDiagnosticText(sw.toString()))
             } else {
                 appendLine("--- DIAGNOSTIC NOTE ---")
                 appendLine("No fatal exception occurred. Snapshot generated for live troubleshooting.")

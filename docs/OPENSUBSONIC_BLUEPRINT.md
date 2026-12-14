@@ -1,6 +1,6 @@
 # PureBit Universal OpenSubsonic Integration — Architecture Blueprint
 
-> **Status:** In Progress (4 of 5 Phases Complete)  
+> **Status:** Complete (5 of 5 Phases Complete)  
 > **Owner:** PureBit Architecture  
 > **Charter:** Governed by root `/AGENTS.md`  
 > **Scope:** Add a universal, server-agnostic **OpenSubsonic / Subsonic 1.16.1** integration to PureBit supporting Navidrome, Gonic, Airsonic-Advanced, LMS, Ampache, Funkwhale, Jellyfin plugins, and custom self-hosted servers—delivering raw bit-perfect lossless streaming (`format=raw`), fast rich-metadata indexing, authenticated cover art caching, bit-identical offline downloads, unified Library + Source filtering, Lifetime Vault auto-reconciliation, and strictly optional on-demand server lyrics.
@@ -131,13 +131,13 @@
 - **Verification Gate:** `compile_applet` + `./gradlew :app:testDebugUnitTest --tests "com.example.OpenSubsonic*" --tests "com.example.Lyrics*"` pass cleanly.
 
 ### Phase 5 — Server Inspector, Playlist Import, Security Audit & Final Verification
-- [ ] Add an editorial **OpenSubsonic Server Inspector** sheet (accessible by tapping a connected OpenSubsonic server in `Menu → Sources`):
+- [x] Add an editorial **OpenSubsonic Server Inspector** sheet (accessible by tapping a connected OpenSubsonic server in `Menu → Sources`):
   - Displays server implementation/version, supported OpenSubsonic extensions, album/track counts, and **Server Playlists** (`/rest/getPlaylists` + `/rest/getPlaylist?id=...`) with 1-tap **"Import into Library Playlists"** action.
-- [ ] Complete end-to-end **Security & Reliability Audit**:
+- [x] Complete end-to-end **Security & Reliability Audit**:
   - Confirm zero credentials/tokens stored in `purebit_library.db` or `purebit_vault.db`.
   - Confirm `CrashReportManager`, `TrackDetailsSheet`, and snackbars redact all sensitive query params.
   - Confirm adaptive tablet layouts, `48.dp` touch targets, `strings.xml`, and `testTag` coverage.
-- [ ] Update `/AGENTS.md` and mark this blueprint `Complete (5 of 5 Phases Complete)`.
+- [x] Update `/AGENTS.md` and mark this blueprint `Complete (5 of 5 Phases Complete)`.
 - **Verification Gate:** Full `compile_applet` + full PureBit JVM unit test suite pass cleanly.
 
 ---
@@ -151,3 +151,4 @@
 | 2026-12-14 | Phase 2 | Complete | Built `OpenSubsonicSyncEngine` & `OpenSubsonicTrackMapper`, upgraded Room `TrackDao`/`MediaSourceDao` to `@Upsert` + chunked batching & SQLite >900-ID pruning guard (preserving offline downloads, playlists, and local favorites across rescans) + credential cleanup on source delete, implemented Coil `ImageLoaderFactory` on `PureBitApplication` + unified `rememberPureBitArtworkRequest` (supporting authenticated remote `/rest/getCoverArt` across Library, Now Playing, Track Details, and Cinema Lyrics), added `Connect OpenSubsonic Server` card & editorial `AddOpenSubsonicDialog` with live server probe in `Menu → Sources`, and verified via `compile_applet` + `OpenSubsonicSyncMapperTest` + 47/47 passing tests. |
 | 2026-12-14 | Phase 3 | Complete | Hardened Media3 playback & `OfflineDownloadService` with `OpenSubsonicDownloadResolver` (`format=raw` enforcement, `/rest/download` primary with automatic `/rest/stream?format=raw` fallback on HTTP or Subsonic JSON/XML error payloads, allowlisted lossless extensions, cold-start auth cache hydration in `OpenSubsonicAuthInterceptor`, accurate lossless codec labels in `PlaybackService` `SignalPathState`, and redacted playback/download errors), added 1-tap `LibrarySourceFilter` in `LibraryScreen` scoping Tracks/Albums/Artists/Favorites/Drilldowns without adding a bottom tab, updated `TrackDetailsSheet` with `OPENSUBSONIC` badge, server origin label, and redacted server/file URLs, and verified via `compile_applet` + `OpenSubsonicPhase3Test` + full PureBit JVM test suite. |
 | 2026-12-14 | Phase 4 | Complete | Implemented strictly optional on-demand OpenSubsonic lyrics: added `fetchLyricsBySongId` with 2 MB response cap in `OpenSubsonicClient`, `LyricsSourceType.SERVER_CACHE`, `OpenSubsonicLyricsMapper` (structured synced ms conversion, enhanced LRC syllable upgrade, classic `/rest/getLyrics` fallback, lossless LRC offline cache serialization, and strict 4-tier offline-first priority), isolated app-private `lyrics_opensubsonic/` SHA-256 cache & opt-in preference (`openSubsonicServerLyricsFallback`, default `OFF`) in `PureBitPreferences` & `OfflineLyricsRepository`, wired Audio Engine toggle + manual "Fetch Lyrics from Server" & "Clear Cached Server Lyrics" controls in Now Playing inline lyrics, Track Options menu, and Full-Screen Cinema Lyrics, and verified via `compile_applet` + `OpenSubsonicLyricsMapperTest` + 60/60 passing tests. |
+| 2026-12-14 | Phase 5 | Complete | Built the editorial `OpenSubsonicInspectorSheet` accessible from `Menu → Sources` (live server engine/API telemetry, indexed track/album/artist/Hi-Res/lossless counts, supported OpenSubsonic extension chips, quick catalog rescan, and Server Playlists with 1-tap "Import into Library Playlists" backed by `OpenSubsonicSyncEngine.inspectServer`, `importServerPlaylist`, and deterministic `planPlaylistImport`), completed end-to-end security & reliability audit (upgraded `OpenSubsonicAuthSigner.redactUrl` to scrub embedded URLs, URL userinfo, `u`/`t`/`s`/`p`/`apiKey`/`password` params, and `Authorization` headers in freeform messages; hardened `CrashReportManager` breadcrumbs, summaries, live context, and stack traces; confirmed zero credentials in `purebit_library.db` and `purebit_vault.db`, zero broad storage permissions, `48.dp` targets, adaptive width caps, `strings.xml`, and `testTag` coverage), added `OpenSubsonicPhase5Test`, and verified cleanly with `compile_applet` + full PureBit JVM unit test suite. |

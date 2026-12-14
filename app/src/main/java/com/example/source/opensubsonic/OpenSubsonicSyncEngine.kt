@@ -23,6 +23,42 @@ data class OpenSubsonicSyncResult(
 )
 
 /**
+ * Live capability, catalog telemetry, and server playlist snapshot shown in the
+ * editorial OpenSubsonic Server Inspector sheet.
+ */
+data class OpenSubsonicServerInspection(
+    val source: MediaSourceEntity,
+    val serverInfo: OpenSubsonicServerInfo,
+    val authMode: OpenSubsonicAuthMode,
+    val indexedTrackCount: Int,
+    val indexedAlbumCount: Int,
+    val indexedArtistCount: Int,
+    val hiResTrackCount: Int,
+    val losslessTrackCount: Int,
+    val playlists: List<OpenSubsonicPlaylistSummary>,
+    val playlistFetchWarning: String? = null
+)
+
+/**
+ * Pure import plan for bringing a server playlist into PureBit's local Library Playlists
+ * while guaranteeing every playlist entry points to a valid unsigned `TrackEntity`.
+ */
+data class OpenSubsonicPlaylistImportPlan(
+    val orderedTrackIds: List<String>,
+    val tracksToUpsert: List<TrackEntity>
+)
+
+/**
+ * Outcome returned after importing an OpenSubsonic server playlist into Library Playlists.
+ */
+data class OpenSubsonicPlaylistImportResult(
+    val playlistId: String,
+    val playlistName: String,
+    val importedTrackCount: Int,
+    val newlyIndexedTrackCount: Int
+)
+
+/**
  * Pure-Kotlin mapper converting normalized [OpenSubsonicSong] DTOs into Room [TrackEntity] rows.
  *
  * Security & durability guarantees:
@@ -175,6 +211,45 @@ object OpenSubsonicTrackMapper {
             modifiedAt = nowMs
         )
     }
+
+    /**
+     * Plans a deterministic, deduplicated playlist import preserving server song order.
+     * Existing indexed tracks for [source] are reused directly; any server playlist songs
+     * not yet in Room are mapped with unsigned logical URLs so they are immediately playable.
+     */
+    fun planPlaylistImport(
+        source: MediaSourceEntity,
+        serverSongs: List<OpenSubsonicSong>,
+        existingSourceTracks: List<TrackEntity>,
+        nowMs: Long = System.currentTimeMillis()
+    ): OpenSubsonicPlaylistImportPlan {
+        val existingById = existingSourceTracks.associateBy { it.id }
+        val orderedIds = ArrayList<String>(serverSongs.size)
+        val seenIds = HashSet<String>(serverSongs.size)
+        val missingTracks = ArrayList<TrackEntity>()
+
+        for (song in serverSongs) {
+            if (song.id.isBlank()) continue
+            val trackId = trackIdFor(source.id, song.id)
+            if (!seenIds.add(trackId)) continue
+            orderedIds.add(trackId)
+            if (!existingById.containsKey(trackId)) {
+                missingTracks.add(
+                    mapSongToTrackEntity(
+                        source = source,
+                        song = song,
+                        prior = null,
+                        nowMs = nowMs
+                    )
+                )
+            }
+        }
+
+        return OpenSubsonicPlaylistImportPlan(
+            orderedTrackIds = orderedIds,
+            tracksToUpsert = missingTracks
+        )
+    }
 }
 
 /**
@@ -283,15 +358,7 @@ class OpenSubsonicSyncEngine(
         onProgress: (ScanProgress) -> Unit = {}
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            val credentials = explicitCredentials
-                ?: repository.preferences.getCachedOpenSubsonicCredentialsByBaseUrl(source.rootUri)
-                ?: run {
-                    repository.preferences.preloadAuthCache()
-                    repository.preferences.getCachedOpenSubsonicCredentialsByBaseUrl(source.rootUri)
-                }
-                ?: throw OpenSubsonicException(
-                    message = "Missing saved credentials for '${source.name}'. Remove and reconnect this server."
-                )
+            val credentials = resolveCredentials(source, explicitCredentials)
 
             onProgress(
                 ScanProgress(
@@ -351,6 +418,139 @@ class OpenSubsonicSyncEngine(
         }.recoverCatching { err ->
             throw sanitizeThrowable(err)
         }
+    }
+
+    /**
+     * Probes live OpenSubsonic server metadata, supported extensions, local catalog telemetry,
+     * and server playlists for the editorial Server Inspector sheet.
+     */
+    suspend fun inspectServer(
+        source: MediaSourceEntity
+    ): Result<OpenSubsonicServerInspection> = withContext(Dispatchers.IO) {
+        runCatching {
+            val credentials = resolveCredentials(source)
+            val serverInfo = client.pingAndProbe(credentials)
+            val indexedTracks = repository.getTracksBySource(source.id)
+
+            val albumCount = indexedTracks
+                .map { it.album.trim().lowercase(Locale.US) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+                .size
+            val artistCount = indexedTracks
+                .map { it.artist.trim().lowercase(Locale.US) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+                .size
+            val hiResCount = indexedTracks.count { it.isHiRes }
+            val losslessCount = indexedTracks.count { it.isLossless }
+
+            var playlistWarning: String? = null
+            val playlists = runCatching {
+                client.fetchPlaylists(credentials)
+            }.getOrElse { err ->
+                playlistWarning = OpenSubsonicAuthSigner.redactUrl(
+                    err.localizedMessage ?: "Playlists endpoint unavailable on this server."
+                )
+                emptyList()
+            }
+
+            OpenSubsonicServerInspection(
+                source = source,
+                serverInfo = serverInfo,
+                authMode = credentials.authMode,
+                indexedTrackCount = indexedTracks.size,
+                indexedAlbumCount = albumCount,
+                indexedArtistCount = artistCount,
+                hiResTrackCount = hiResCount,
+                losslessTrackCount = losslessCount,
+                playlists = playlists,
+                playlistFetchWarning = playlistWarning
+            )
+        }.onFailure { err ->
+            Log.e(
+                TAG,
+                "OpenSubsonic inspection failed for ${source.name}: ${OpenSubsonicAuthSigner.redactUrl(err.message.orEmpty())}"
+            )
+        }.recoverCatching { err ->
+            throw sanitizeThrowable(err)
+        }
+    }
+
+    /**
+     * Imports a server-hosted OpenSubsonic playlist into PureBit's local Library Playlists.
+     * Any songs present in the playlist that have not yet been indexed are upserted cleanly
+     * with unsigned stream/cover URLs so playback works immediately without re-scanning first.
+     */
+    suspend fun importServerPlaylist(
+        source: MediaSourceEntity,
+        playlist: OpenSubsonicPlaylistSummary
+    ): Result<OpenSubsonicPlaylistImportResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val credentials = resolveCredentials(source)
+            val serverSongs = client.fetchPlaylistSongs(credentials, playlist.id)
+            val existingTracks = repository.getTracksBySource(source.id)
+            val nowMs = System.currentTimeMillis()
+            val plan = OpenSubsonicTrackMapper.planPlaylistImport(
+                source = source,
+                serverSongs = serverSongs,
+                existingSourceTracks = existingTracks,
+                nowMs = nowMs
+            )
+
+            if (plan.orderedTrackIds.isEmpty()) {
+                throw OpenSubsonicException(
+                    message = "Server playlist '${playlist.name}' contains no playable tracks."
+                )
+            }
+
+            if (plan.tracksToUpsert.isNotEmpty()) {
+                repository.upsertTracks(plan.tracksToUpsert)
+                repository.updateSourceScanStats(
+                    sourceId = source.id,
+                    timestamp = nowMs,
+                    trackCount = existingTracks.size + plan.tracksToUpsert.size
+                )
+            }
+
+            val cleanName = playlist.name.trim().ifBlank { "OpenSubsonic Playlist" }
+            val created = repository.createPlaylist(
+                name = cleanName,
+                description = "Imported from ${source.name}"
+            )
+            plan.orderedTrackIds.forEach { trackId ->
+                repository.addTrackToPlaylist(created.id, trackId)
+            }
+
+            OpenSubsonicPlaylistImportResult(
+                playlistId = created.id,
+                playlistName = created.name,
+                importedTrackCount = plan.orderedTrackIds.size,
+                newlyIndexedTrackCount = plan.tracksToUpsert.size
+            )
+        }.onFailure { err ->
+            Log.e(
+                TAG,
+                "Failed to import playlist '${playlist.name}': ${OpenSubsonicAuthSigner.redactUrl(err.message.orEmpty())}"
+            )
+        }.recoverCatching { err ->
+            throw sanitizeThrowable(err)
+        }
+    }
+
+    private suspend fun resolveCredentials(
+        source: MediaSourceEntity,
+        explicitCredentials: OpenSubsonicCredentials? = null
+    ): OpenSubsonicCredentials {
+        return explicitCredentials
+            ?: repository.preferences.getCachedOpenSubsonicCredentialsByBaseUrl(source.rootUri)
+            ?: run {
+                repository.preferences.preloadAuthCache()
+                repository.preferences.getCachedOpenSubsonicCredentialsByBaseUrl(source.rootUri)
+            }
+            ?: throw OpenSubsonicException(
+                message = "Missing saved credentials for '${source.name}'. Remove and reconnect this server."
+            )
     }
 
     private fun validateAndBuildCredentials(

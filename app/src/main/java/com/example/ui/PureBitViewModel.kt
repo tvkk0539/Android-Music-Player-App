@@ -48,7 +48,9 @@ import com.example.source.ScanProgress
 import com.example.source.WebDavItem
 import com.example.source.opensubsonic.OpenSubsonicAuthMode
 import com.example.source.opensubsonic.OpenSubsonicAuthSigner
+import com.example.source.opensubsonic.OpenSubsonicPlaylistSummary
 import com.example.source.opensubsonic.OpenSubsonicServerInfo
+import com.example.source.opensubsonic.OpenSubsonicServerInspection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -84,6 +86,16 @@ data class WebDavBrowserState(
     val items: List<WebDavItem> = emptyList(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null
+)
+
+data class OpenSubsonicInspectorUiState(
+    val isOpen: Boolean = false,
+    val source: MediaSourceEntity? = null,
+    val isLoading: Boolean = false,
+    val inspection: OpenSubsonicServerInspection? = null,
+    val errorMessage: String? = null,
+    val importingPlaylistIds: Set<String> = emptySet(),
+    val importedPlaylistIds: Set<String> = emptySet()
 )
 
 data class VaultBackupUiState(
@@ -226,6 +238,9 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
 
     private val _webDavBrowser = MutableStateFlow(WebDavBrowserState())
     val webDavBrowser: StateFlow<WebDavBrowserState> = _webDavBrowser.asStateFlow()
+
+    private val _openSubsonicInspector = MutableStateFlow(OpenSubsonicInspectorUiState())
+    val openSubsonicInspector: StateFlow<OpenSubsonicInspectorUiState> = _openSubsonicInspector.asStateFlow()
 
     private val _offlineStorageBytes = MutableStateFlow(0L)
     val offlineStorageBytes: StateFlow<Long> = _offlineStorageBytes.asStateFlow()
@@ -632,6 +647,93 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun openOpenSubsonicInspector(source: MediaSourceEntity) {
+        if (source.type != SourceType.OPENSUBSONIC) return
+        _openSubsonicInspector.value = OpenSubsonicInspectorUiState(
+            isOpen = true,
+            source = source,
+            isLoading = true,
+            inspection = null,
+            errorMessage = null
+        )
+        loadOpenSubsonicInspection(source)
+    }
+
+    fun refreshOpenSubsonicInspector() {
+        val currentSource = _openSubsonicInspector.value.source ?: return
+        _openSubsonicInspector.update {
+            it.copy(isLoading = true, errorMessage = null)
+        }
+        loadOpenSubsonicInspection(currentSource)
+    }
+
+    fun closeOpenSubsonicInspector() {
+        _openSubsonicInspector.value = OpenSubsonicInspectorUiState(isOpen = false)
+    }
+
+    private fun loadOpenSubsonicInspection(source: MediaSourceEntity) {
+        viewModelScope.launch {
+            val result = openSubsonicSyncEngine.inspectServer(source)
+            result.onSuccess { inspection ->
+                _openSubsonicInspector.update { state ->
+                    if (!state.isOpen || state.source?.id != source.id) return@update state
+                    state.copy(
+                        isLoading = false,
+                        inspection = inspection,
+                        errorMessage = null
+                    )
+                }
+            }.onFailure { err ->
+                val safeMsg = OpenSubsonicAuthSigner.redactUrl(
+                    err.localizedMessage ?: "Unable to reach OpenSubsonic server."
+                )
+                _openSubsonicInspector.update { state ->
+                    if (!state.isOpen || state.source?.id != source.id) return@update state
+                    state.copy(
+                        isLoading = false,
+                        errorMessage = safeMsg
+                    )
+                }
+            }
+        }
+    }
+
+    fun importOpenSubsonicServerPlaylist(playlist: OpenSubsonicPlaylistSummary) {
+        val source = _openSubsonicInspector.value.source ?: return
+        if (_openSubsonicInspector.value.importingPlaylistIds.contains(playlist.id)) return
+        viewModelScope.launch {
+            _openSubsonicInspector.update {
+                it.copy(importingPlaylistIds = it.importingPlaylistIds + playlist.id)
+            }
+            val result = openSubsonicSyncEngine.importServerPlaylist(source, playlist)
+            result.onSuccess { imported ->
+                if (imported.newlyIndexedTrackCount > 0) {
+                    vaultReconciliation.reconcileAll(triggerReason = "opensubsonic_playlist_import")
+                }
+                _openSubsonicInspector.update {
+                    it.copy(
+                        importingPlaylistIds = it.importingPlaylistIds - playlist.id,
+                        importedPlaylistIds = it.importedPlaylistIds + playlist.id
+                    )
+                }
+                val indexedNote = if (imported.newlyIndexedTrackCount > 0) {
+                    " (+${imported.newlyIndexedTrackCount} indexed)"
+                } else ""
+                _snackbarEvents.tryEmit(
+                    "Imported '${imported.playlistName}' (${imported.importedTrackCount} tracks$indexedNote) into Library Playlists"
+                )
+            }.onFailure { err ->
+                _openSubsonicInspector.update {
+                    it.copy(importingPlaylistIds = it.importingPlaylistIds - playlist.id)
+                }
+                val safeMsg = OpenSubsonicAuthSigner.redactUrl(
+                    err.localizedMessage ?: "Playlist import failed."
+                )
+                _snackbarEvents.tryEmit("Could not import playlist: $safeMsg")
+            }
+        }
+    }
+
     fun rescanSource(source: MediaSourceEntity) {
         viewModelScope.launch {
             when (source.type) {
@@ -702,6 +804,9 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
 
     fun deleteSource(source: MediaSourceEntity) {
         viewModelScope.launch {
+            if (_openSubsonicInspector.value.source?.id == source.id) {
+                closeOpenSubsonicInspector()
+            }
             repository.deleteSource(source)
             vaultReconciliation.reconcileAll(triggerReason = "source_deleted")
             _snackbarEvents.tryEmit("Removed source '${source.name}'")

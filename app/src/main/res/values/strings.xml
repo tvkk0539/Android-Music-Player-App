@@ -184,4 +184,21 @@
     <string name="cd_remove_source">Remove source</string>
     <string name="library_source_all">All Sources</string>
     <string name="library_source_local">Local</string>
+    <string name="opensubsonic_inspect_action">Inspect</string>
+    <string name="opensubsonic_inspector_eyebrow">OPENSUBSONIC SERVER INSPECTOR</string>
+    <string name="opensubsonic_inspector_probing">Probing live server capabilities &amp; playlists…</string>
+    <string name="opensubsonic_inspector_retry">Retry Probe</string>
+    <string name="opensubsonic_inspector_server_tile">SERVER ENGINE</string>
+    <string name="opensubsonic_inspector_auth_tile">AUTH METHOD</string>
+    <string name="opensubsonic_inspector_tracks_tile">INDEXED TRACKS</string>
+    <string name="opensubsonic_inspector_catalog_tile">CATALOG DEPTH</string>
+    <string name="opensubsonic_inspector_extensions_section">OPENSUBSONIC EXTENSIONS</string>
+    <string name="opensubsonic_inspector_extensions_none">Classic Subsonic 1.16.1 server — no OpenSubsonic extensions advertised.</string>
+    <string name="opensubsonic_inspector_playlists_section">SERVER PLAYLISTS</string>
+    <string name="opensubsonic_inspector_playlists_empty">No playlists found on this server account.</string>
+    <string name="opensubsonic_inspector_import_playlist">Import</string>
+    <string name="opensubsonic_inspector_importing">Importing…</string>
+    <string name="opensubsonic_inspector_imported">Imported</string>
+    <string name="opensubsonic_inspector_rescan_catalog">Rescan Full Catalog</string>
+    <string name="cd_refresh_inspector">Refresh server inspector</string>
 </resources>

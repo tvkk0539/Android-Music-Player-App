@@ -185,6 +185,7 @@ fun PureBitAppShell(
     val scanProgress by viewModel.scanProgress.collectAsStateWithLifecycle()
     val systemHealth by viewModel.systemHealth.collectAsStateWithLifecycle()
     val webDavBrowser by viewModel.webDavBrowser.collectAsStateWithLifecycle()
+    val openSubsonicInspector by viewModel.openSubsonicInspector.collectAsStateWithLifecycle()
     val offlineStorageBytes by viewModel.offlineStorageBytes.collectAsStateWithLifecycle()
     val vaultSignatures by viewModel.vaultSignatures.collectAsStateWithLifecycle()
     val vaultStats by viewModel.vaultStats.collectAsStateWithLifecycle()
@@ -561,6 +562,7 @@ fun PureBitAppShell(
                                                 sources = sources,
                                                 scanProgress = scanProgress,
                                                 webDavBrowser = webDavBrowser,
+                                                openSubsonicInspector = openSubsonicInspector,
                                                 onPickLocalFolder = { folderPickerLauncher.launch(null) },
                                                 bottomContentPadding = contentBottomPadding
                                             )

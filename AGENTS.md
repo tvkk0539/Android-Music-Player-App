@@ -1,7 +1,7 @@
 # PureBit — Engineering Charter & Agent Instructions (`AGENTS.md`)
 
 > **App Identity:** PureBit (`applicationId = "com.aistudio.purebit.kxvmqr"`, `namespace = "com.example"`)  
-> **Mission:** Audiophile-grade, offline-first hybrid Android music player combining local lossless libraries, personal cloud raw streaming (WebDAV / direct HTTPS), in-app offline downloads, 100% offline syllable/TTML lyrics, Lifetime Vault curation, and transparent Android 14+ Bit-Perfect USB DAC telemetry.
+> **Mission:** Audiophile-grade, offline-first hybrid Android music player combining local lossless libraries, personal cloud raw streaming (OpenSubsonic / WebDAV / direct HTTPS), in-app offline downloads, 100% offline syllable/TTML lyrics with optional on-demand server lyrics, Lifetime Vault curation, and transparent Android 14+ Bit-Perfect USB DAC telemetry.
 
 Every engineering session working on PureBit **MUST** follow the non-negotiable invariants, architectural rules, and phased delivery discipline below.
 
@@ -33,7 +33,7 @@ Every engineering session working on PureBit **MUST** follow the non-negotiable 
    - Always resolve playback URIs in strict reliability order:
      1. Completed in-app offline download file (`file://` in app-private storage)
      2. Persisted local SAF `content://` URI (or external `ACTION_VIEW` URI)
-     3. Authenticated remote WebDAV / HTTPS stream URL via Media3 `OkHttpDataSource` with full HTTP `Range` seeking.
+     3. Authenticated remote OpenSubsonic (`format=raw`) / WebDAV / HTTPS stream URL via Media3 `OkHttpDataSource` with full HTTP `Range` seeking.
 4. **Cold-Start & Transient External Playback Safety:**
    - Saved session restore (`restoreLastSavedSession()`) must **never** clobber an active or pending playback request (such as cold-start `"Open with PureBit"` `ACTION_VIEW` launches).
    - Transient external tracks (`ExternalAudioResolver.isTransientExternalTrack`) must **never** be persisted into `playback_session` / `playback_queue_items`, `purebit_library.db`, or `purebit_vault.db`.
@@ -118,5 +118,5 @@ Before marking any code change or blueprint phase complete:
 - `/docs/VAULT_BLUEPRINT.md` — Dual-database Lifetime Vault, smart reconciliation engine, and Google Drive / SAF backup & restore (6/6 Phases Complete).
 - `/docs/LYRICS_BLUEPRINT.md` — 100% Offline Syllable & TTML Lyrics Engine + 60fps canvas + Inline & Full-Screen Cinema modes (3/3 Phases Complete).
 - `/docs/MENU_HUB_BLUEPRINT.md` — Future-ready bottom bar (`Library`, `Menu`, reserving 2 slots for upcoming tabs) & Editorial Menu Command Center with 5 dedicated sub-screens for Sources, Downloads, Audio Engine, Vault Backup, and System Diagnostics (4/4 Phases Complete).
-- `/docs/OPENSUBSONIC_BLUEPRINT.md` — Universal OpenSubsonic / Subsonic 1.16.1 integration (Navidrome, Gonic, custom servers) with dynamic salted-token OkHttp signing, raw lossless streaming, authenticated cover art, offline downloads, Library source filtering, and strictly optional on-demand server lyrics (4/5 Phases Complete).
+- `/docs/OPENSUBSONIC_BLUEPRINT.md` — Universal OpenSubsonic / Subsonic 1.16.1 integration (Navidrome, Gonic, custom servers) with dynamic salted-token OkHttp signing, raw lossless streaming, authenticated cover art, offline downloads, Library source filtering, strictly optional on-demand server lyrics, Server Inspector, and 1-tap server playlist import (5/5 Phases Complete).
 - `/docs/BLUEPRINT_TEMPLATE.md` — Standard template for architecting and tracking all future phased initiatives.

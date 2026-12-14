@@ -24,7 +24,14 @@ object OpenSubsonicAuthSigner {
 
     private const val SALT_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
     private const val DEFAULT_SALT_LENGTH = 12
-    private val SENSITIVE_QUERY_PARAMS = setOf("t", "s", "p", "apikey", "password")
+    private val SENSITIVE_QUERY_PARAMS = setOf("u", "t", "s", "p", "apikey", "password")
+    private val EMBEDDED_URL_REGEX = Regex("""https?://[^\s"'<>)\]]+""", RegexOption.IGNORE_CASE)
+    private val AUTH_HEADER_REGEX = Regex(
+        """(?i)(Authorization\s*[:=]\s*(?:Basic|Bearer|Token)\s+)[^\s,;'"\r\n]+"""
+    )
+    private val QUERY_SECRET_FALLBACK_REGEX = Regex(
+        """(?i)([?&])(u|t|s|p|apiKey|password)=[^&\s"'<>)\]]*"""
+    )
     private val secureRandom = SecureRandom()
 
     /**
@@ -264,20 +271,58 @@ object OpenSubsonicAuthSigner {
     }
 
     /**
-     * Removes sensitive authentication query parameters (`t`, `s`, `p`, `apiKey`) from [url]
-     * so URLs are safe to display in UI metadata sheets, snackbars, and crash logs.
+     * Removes sensitive authentication query parameters (`u`, `t`, `s`, `p`, `apiKey`, `password`),
+     * embedded URL credentials (`user:pass@`), and `Authorization: Basic/Bearer ...` tokens from
+     * either a standalone URL or a freeform error message / stack trace so logs, snackbars,
+     * metadata sheets, and crash reports never expose secrets.
      */
-    fun redactUrl(url: String): String {
-        val parsed = url.toHttpUrlOrNull() ?: return url
+    fun redactUrl(urlOrMessage: String): String {
+        if (urlOrMessage.isEmpty()) return urlOrMessage
+
+        // Fast path: standalone valid URL
+        val standalone = urlOrMessage.toHttpUrlOrNull()
+        if (standalone != null) {
+            return redactSingleHttpUrl(standalone)
+        }
+
+        // Freeform text / stack trace: scrub every embedded HTTP(S) URL, auth header, and query secret
+        var sanitized = EMBEDDED_URL_REGEX.replace(urlOrMessage) { match ->
+            val raw = match.value
+            val trimmedTrail = raw.trimEnd('.', ',', ';', ':')
+            val suffix = raw.substring(trimmedTrail.length)
+            val parsed = trimmedTrail.toHttpUrlOrNull()
+            val cleaned = if (parsed != null) {
+                redactSingleHttpUrl(parsed)
+            } else {
+                QUERY_SECRET_FALLBACK_REGEX.replace(trimmedTrail) { q ->
+                    "${q.groupValues[1]}${q.groupValues[2]}=[REDACTED]"
+                }
+            }
+            cleaned + suffix
+        }
+        sanitized = AUTH_HEADER_REGEX.replace(sanitized) { match ->
+            "${match.groupValues[1]}[REDACTED]"
+        }
+        sanitized = QUERY_SECRET_FALLBACK_REGEX.replace(sanitized) { match ->
+            "${match.groupValues[1]}${match.groupValues[2]}=[REDACTED]"
+        }
+        return sanitized
+    }
+
+    private fun redactSingleHttpUrl(parsed: HttpUrl): String {
         val builder = parsed.newBuilder()
         var changed = false
+        if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) {
+            builder.username("").password("")
+            changed = true
+        }
         for (name in parsed.queryParameterNames) {
             if (name.lowercase(Locale.US) in SENSITIVE_QUERY_PARAMS) {
                 builder.removeAllQueryParameters(name)
                 changed = true
             }
         }
-        return if (changed) builder.build().toString() else url
+        return if (changed) builder.build().toString() else parsed.toString()
     }
 
     private fun ByteArray.toLowerHex(): String {

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.AudioFile
@@ -65,6 +67,7 @@ import com.example.data.local.MediaSourceEntity
 import com.example.data.local.SourceType
 import com.example.source.ScanProgress
 import com.example.source.opensubsonic.OpenSubsonicAuthSigner
+import com.example.ui.OpenSubsonicInspectorUiState
 import com.example.ui.PureBitViewModel
 import com.example.ui.WebDavBrowserState
 import com.example.ui.components.formatFileSize
@@ -78,6 +81,7 @@ fun SourcesScreen(
     sources: List<MediaSourceEntity>,
     scanProgress: ScanProgress,
     webDavBrowser: WebDavBrowserState,
+    openSubsonicInspector: OpenSubsonicInspectorUiState,
     onPickLocalFolder: () -> Unit,
     bottomContentPadding: Dp
 ) {
@@ -209,6 +213,7 @@ fun SourcesScreen(
                     source = source,
                     onRescan = { viewModel.rescanSource(source) },
                     onBrowseWebDav = { viewModel.openWebDavBrowser(source) },
+                    onInspectOpenSubsonic = { viewModel.openOpenSubsonicInspector(source) },
                     onDelete = { viewModel.deleteSource(source) }
                 )
             }
@@ -236,6 +241,20 @@ fun SourcesScreen(
             onImport = { url, title, artist, album ->
                 viewModel.importDirectUrlOrCatalog(url, title, artist, album)
                 showDirectUrlDialog = false
+            }
+        )
+    }
+
+    if (openSubsonicInspector.isOpen) {
+        OpenSubsonicInspectorSheet(
+            state = openSubsonicInspector,
+            onDismiss = { viewModel.closeOpenSubsonicInspector() },
+            onRefresh = { viewModel.refreshOpenSubsonicInspector() },
+            onRescanCatalog = {
+                openSubsonicInspector.source?.let { viewModel.rescanSource(it) }
+            },
+            onImportPlaylist = { playlist ->
+                viewModel.importOpenSubsonicServerPlaylist(playlist)
             }
         )
     }
@@ -411,6 +430,7 @@ private fun ConfiguredSourceCard(
     source: MediaSourceEntity,
     onRescan: () -> Unit,
     onBrowseWebDav: () -> Unit,
+    onInspectOpenSubsonic: () -> Unit,
     onDelete: () -> Unit
 ) {
     val ext = LocalPureBitColors.current
@@ -437,63 +457,75 @@ private fun ConfiguredSourceCard(
             .testTag("source_card_${source.id}")
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (source.type == SourceType.WEBDAV || source.type == SourceType.OPENSUBSONIC) {
-                        ext.hiResGold
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    },
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (source.type == SourceType.OPENSUBSONIC && !source.username.isNullOrBlank()) {
-                            "$label · ${source.username}"
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (source.type == SourceType.OPENSUBSONIC) {
+                            Modifier.clickable(onClick = onInspectOpenSubsonic)
                         } else {
-                            label
-                        },
-                        style = MonoSpecStyle,
-                        color = if (source.type == SourceType.OPENSUBSONIC) {
+                            Modifier
+                        }
+                    )
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (source.type == SourceType.WEBDAV || source.type == SourceType.OPENSUBSONIC) {
                             ext.hiResGold
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                            MaterialTheme.colorScheme.primary
                         },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        modifier = Modifier.size(22.dp)
                     )
-                    Text(
-                        text = source.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (source.type == SourceType.OPENSUBSONIC && !source.username.isNullOrBlank()) {
+                                "$label · ${source.username}"
+                            } else {
+                                label
+                            },
+                            style = MonoSpecStyle,
+                            color = if (source.type == SourceType.OPENSUBSONIC) {
+                                ext.hiResGold
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = source.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = "${source.trackCount} TRK",
+                            style = MonoSpecStyle,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
                 }
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Text(
-                        text = "${source.trackCount} TRK",
-                        style = MonoSpecStyle,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-            }
 
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = displayRootUri,
-                style = MonoSpecStyle,
-                color = ext.mutedText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = displayRootUri,
+                    style = MonoSpecStyle,
+                    color = ext.mutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
             Spacer(modifier = Modifier.height(10.dp))
             Row(
@@ -505,11 +537,29 @@ private fun ConfiguredSourceCard(
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 48.dp)
                         .testTag("source_sync_${source.id}")
                 ) {
                     Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Sync", style = MaterialTheme.typography.labelLarge)
+                }
+                if (source.type == SourceType.OPENSUBSONIC) {
+                    OutlinedButton(
+                        onClick = onInspectOpenSubsonic,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("source_inspect_${source.id}")
+                    ) {
+                        Icon(Icons.Filled.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.opensubsonic_inspect_action),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
                 if (source.type == SourceType.WEBDAV) {
                     OutlinedButton(
@@ -517,6 +567,7 @@ private fun ConfiguredSourceCard(
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .testTag("source_browse_${source.id}")
                     ) {
                         Text("Browse", style = MaterialTheme.typography.labelLarge)
@@ -524,7 +575,9 @@ private fun ConfiguredSourceCard(
                 }
                 IconButton(
                     onClick = onDelete,
-                    modifier = Modifier.testTag("source_delete_${source.id}")
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("source_delete_${source.id}")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.DeleteOutline,
