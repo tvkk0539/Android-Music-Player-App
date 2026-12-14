@@ -8,9 +8,14 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.source.opensubsonic.OpenSubsonicAuthMode
+import com.example.source.opensubsonic.OpenSubsonicAuthSigner
+import com.example.source.opensubsonic.OpenSubsonicCredentials
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import okhttp3.HttpUrl
+import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
 private val Context.pureBitDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -55,6 +60,11 @@ data class AudioEngineSettings(
 class PureBitPreferences(private val context: Context) {
 
     private val authHeaderCache = ConcurrentHashMap<String, String>()
+    private val openSubsonicCredsCache = ConcurrentHashMap<String, OpenSubsonicCredentials>()
+
+    @Volatile
+    var isAuthCacheLoaded: Boolean = false
+        private set
 
     val settingsFlow: Flow<AudioEngineSettings> = context.pureBitDataStore.data.map { prefs ->
         AudioEngineSettings(
@@ -78,14 +88,68 @@ class PureBitPreferences(private val context: Context) {
             if (key.name.startsWith(AUTH_PREFIX) && value is String) {
                 val hostKey = key.name.removePrefix(AUTH_PREFIX)
                 authHeaderCache[hostKey] = value
+            } else if (key.name.startsWith(OPENSUBSONIC_PREFIX) && value is String) {
+                val baseKey = key.name.removePrefix(OPENSUBSONIC_PREFIX)
+                decodeOpenSubsonicCredentials(baseKey, value)?.let { creds ->
+                    openSubsonicCredsCache[creds.baseUrl] = creds
+                }
             }
         }
+        isAuthCacheLoaded = true
     }
 
     fun getCachedAuthHeaderForUrl(url: String): String? {
         return authHeaderCache.entries.firstOrNull { (prefix, _) ->
             url.startsWith(prefix, ignoreCase = true)
         }?.value
+    }
+
+    fun getCachedOpenSubsonicCredentialsForUrl(requestUrl: HttpUrl): OpenSubsonicCredentials? {
+        return openSubsonicCredsCache.entries.firstOrNull { (baseUrl, _) ->
+            OpenSubsonicAuthSigner.matchesServerRestEndpoint(requestUrl, baseUrl)
+        }?.value
+    }
+
+    fun getCachedOpenSubsonicCredentialsByBaseUrl(baseUrl: String): OpenSubsonicCredentials? {
+        val normalized = runCatching { OpenSubsonicAuthSigner.normalizeBaseUrl(baseUrl) }
+            .getOrElse { baseUrl.trimEnd('/') }
+        return openSubsonicCredsCache[normalized]
+    }
+
+    suspend fun saveOpenSubsonicCredentials(credentials: OpenSubsonicCredentials) {
+        val normalizedBase = OpenSubsonicAuthSigner.normalizeBaseUrl(credentials.baseUrl)
+        val normalizedCreds = credentials.copy(baseUrl = normalizedBase)
+        openSubsonicCredsCache[normalizedBase] = normalizedCreds
+        val encoded = JSONObject().apply {
+            put("u", normalizedCreds.username)
+            put("s", normalizedCreds.secret)
+            put("m", normalizedCreds.authMode.name)
+        }.toString()
+        context.pureBitDataStore.edit { prefs ->
+            prefs[stringPreferencesKey(OPENSUBSONIC_PREFIX + normalizedBase)] = encoded
+        }
+    }
+
+    suspend fun removeOpenSubsonicCredentials(baseUrl: String) {
+        val normalizedBase = runCatching { OpenSubsonicAuthSigner.normalizeBaseUrl(baseUrl) }
+            .getOrElse { baseUrl.trimEnd('/') }
+        openSubsonicCredsCache.remove(normalizedBase)
+        context.pureBitDataStore.edit { prefs ->
+            prefs.remove(stringPreferencesKey(OPENSUBSONIC_PREFIX + normalizedBase))
+        }
+    }
+
+    private fun decodeOpenSubsonicCredentials(baseUrl: String, encoded: String): OpenSubsonicCredentials? {
+        return runCatching {
+            val obj = JSONObject(encoded)
+            val normalizedBase = OpenSubsonicAuthSigner.normalizeBaseUrl(baseUrl)
+            OpenSubsonicCredentials(
+                baseUrl = normalizedBase,
+                username = obj.optString("u", ""),
+                secret = obj.optString("s", ""),
+                authMode = OpenSubsonicAuthMode.fromName(obj.optString("m", null))
+            )
+        }.getOrNull()
     }
 
     suspend fun saveAuthHeaderForBaseUrl(baseUrl: String, authHeader: String) {
@@ -155,6 +219,7 @@ class PureBitPreferences(private val context: Context) {
 
     companion object {
         private const val AUTH_PREFIX = "auth_base_"
+        private const val OPENSUBSONIC_PREFIX = "opensubsonic_creds_"
         private val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         private val KEY_BIT_PERFECT_USB = booleanPreferencesKey("bit_perfect_usb_enabled")
         private val KEY_GAPLESS = booleanPreferencesKey("gapless_enabled")

@@ -85,7 +85,7 @@
     <string name="menu_section_system_diagnostics">SYSTEM &amp; DIAGNOSTICS</string>
 
     <string name="menu_row_sources_title">Sources &amp; Cloud Servers</string>
-    <string name="menu_row_sources_empty">Connect local lossless folders or WebDAV servers</string>
+    <string name="menu_row_sources_empty">Connect local folders, OpenSubsonic, or WebDAV servers</string>
     <string name="menu_row_downloads_title">Offline Downloads</string>
     <string name="menu_row_downloads_empty">Download cloud tracks for offline listening</string>
     <string name="menu_row_audio_title">Audio Engine &amp; USB DAC</string>
@@ -142,9 +142,40 @@
     <string name="system_stat_tracks">INDEXED</string>
     <string name="system_stat_folders">LOCAL</string>
     <string name="system_stat_cloud">CLOUD</string>
-    <string name="system_rescan_all">Rescan All Local &amp; WebDAV Sources</string>
+    <string name="system_rescan_all">Rescan All Local &amp; Cloud Sources</string>
     <string name="system_about_section">PUREBIT ARCHITECTURE &amp; RUNTIME</string>
     <string name="system_about_dual_db">Dual-Database Isolation: Local Index (v3) · Portable Vault (v2)</string>
     <string name="system_bit_perfect_os_ready">Android 14+ Bit-Perfect HAL Ready</string>
     <string name="system_standard_os_hal">Standard Android Audio HAL</string>
+
+    <!-- OpenSubsonic / Subsonic Integration -->
+    <string name="sources_intro_subtitle">Combine on-device lossless folders with raw FLAC/WAV streams from OpenSubsonic servers, WebDAV shares, or direct HTTPS links.</string>
+    <string name="opensubsonic_card_badge">OPENSUBSONIC · RAW LOSSLESS</string>
+    <string name="opensubsonic_card_title">Connect OpenSubsonic Server</string>
+    <string name="opensubsonic_card_subtitle">Navidrome, Gonic, Airsonic, LMS, Ampache, or custom Subsonic servers with raw lossless streaming &amp; cover art.</string>
+    <string name="opensubsonic_source_eyebrow">OPENSUBSONIC SERVER</string>
+    <string name="opensubsonic_dialog_eyebrow">UNIVERSAL SUBSONIC 1.16.1</string>
+    <string name="opensubsonic_dialog_title">Connect OpenSubsonic</string>
+    <string name="opensubsonic_label_name">Server Name (optional)</string>
+    <string name="opensubsonic_placeholder_name">e.g. Home Navidrome</string>
+    <string name="opensubsonic_label_url">Server Base URL</string>
+    <string name="opensubsonic_placeholder_url">https://music.example.com</string>
+    <string name="opensubsonic_url_helper">Supports HTTPS, LAN/Tailscale HTTP, custom ports, and subpaths.</string>
+    <string name="opensubsonic_auth_mode_label">AUTHENTICATION MODE</string>
+    <string name="opensubsonic_auth_salted">Salted Token</string>
+    <string name="opensubsonic_auth_apikey">API Key</string>
+    <string name="opensubsonic_auth_legacy">Legacy</string>
+    <string name="opensubsonic_auth_salted_hint">Recommended standard (MD5 salted token per request) for Navidrome, Gonic, Airsonic-Advanced, LMS, and Ampache.</string>
+    <string name="opensubsonic_auth_apikey_hint">OpenSubsonic API key authentication without sending a username.</string>
+    <string name="opensubsonic_auth_legacy_hint">Compatibility fallback for older or custom Subsonic forks that reject salted tokens.</string>
+    <string name="opensubsonic_label_username">Username</string>
+    <string name="opensubsonic_label_password">Password</string>
+    <string name="opensubsonic_label_apikey">API Key</string>
+    <string name="opensubsonic_test_connection">Test Connection</string>
+    <string name="opensubsonic_testing">Testing…</string>
+    <string name="opensubsonic_save_sync">Save &amp; Sync</string>
+    <string name="cd_toggle_secret_visibility">Toggle secret visibility</string>
+    <string name="cd_remove_source">Remove source</string>
+    <string name="library_source_all">All Sources</string>
+    <string name="library_source_local">Local</string>
 </resources>

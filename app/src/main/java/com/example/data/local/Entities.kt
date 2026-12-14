@@ -12,6 +12,7 @@ object SourceType {
     const val LOCAL_FOLDER = "LOCAL_FOLDER"
     const val WEBDAV = "WEBDAV"
     const val DIRECT_URL = "DIRECT_URL"
+    const val OPENSUBSONIC = "OPENSUBSONIC"
 }
 
 object TrackOrigin {

@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -18,7 +19,7 @@ interface MediaSourceDao {
     @Query("SELECT * FROM media_sources")
     suspend fun getAllSourcesOnce(): List<MediaSourceEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertSource(source: MediaSourceEntity)
 
     @Query("UPDATE media_sources SET last_scanned_at = :timestamp, track_count = :trackCount WHERE id = :sourceId")
@@ -48,10 +49,10 @@ interface TrackDao {
     @Query("SELECT * FROM tracks")
     suspend fun getAllTracksOnce(): List<TrackEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertTracks(tracks: List<TrackEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertTrack(track: TrackEntity)
 
     @Query("UPDATE tracks SET is_favorite = :isFavorite WHERE id = :trackId")

@@ -97,6 +97,7 @@ import com.example.R
 import com.example.audio.BitPerfectStatus
 import com.example.audio.PlaybackUiState
 import com.example.audio.SignalPathState
+import com.example.data.local.MediaSourceEntity
 import com.example.data.local.PlaylistWithCount
 import com.example.data.local.TrackEntity
 import com.example.data.local.TrackOrigin
@@ -221,6 +222,7 @@ fun FullNowPlayingOverlay(
     lyricsState: LyricsUiState,
     isInVault: Boolean,
     isActiveFavorite: Boolean,
+    activeTrackSource: MediaSourceEntity? = null,
     onCollapse: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -1005,6 +1007,7 @@ fun FullNowPlayingOverlay(
                 signalPath = signalPath,
                 lyricsState = lyricsState,
                 isInVault = isInVault,
+                source = activeTrackSource,
                 onInspectSignalPath = onOpenSignalPath,
                 onDismiss = { showTrackDetailsSheet = false }
             )

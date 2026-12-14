@@ -71,6 +71,7 @@ import com.example.R
 import com.example.audio.PlaybackUiState
 import com.example.ui.LyricsUiState
 import com.example.ui.components.AlbumArtwork
+import com.example.ui.components.rememberPureBitArtworkRequest
 import com.example.ui.components.AudioSpecBadge
 import com.example.ui.components.LyricsViewportStyle
 import com.example.ui.components.SyncedLyricsViewport
@@ -504,21 +505,8 @@ private fun CinemaArtworkBackdrop(
     artworkPath: String?,
     accentGlow: Color
 ) {
-    val context = LocalContext.current
     val bg = MaterialTheme.colorScheme.background
-    val artworkFile = artworkPath
-        ?.takeIf { it.isNotBlank() }
-        ?.let { File(it) }
-        ?.takeIf { it.exists() && it.length() > 0L }
-    val imageRequest = remember(artworkFile?.absolutePath, artworkFile?.lastModified(), artworkFile?.length()) {
-        artworkFile?.let { artFile ->
-            ImageRequest.Builder(context)
-                .data(artFile)
-                .crossfade(false)
-                .allowHardware(false)
-                .build()
-        }
-    }
+    val imageRequest = rememberPureBitArtworkRequest(artworkPath)
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (imageRequest != null) {

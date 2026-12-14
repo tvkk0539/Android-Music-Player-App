@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.AlertDialog
@@ -57,6 +59,7 @@ import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,7 +75,9 @@ import com.example.R
 import com.example.audio.SignalPathState
 import com.example.data.local.AlbumSummary
 import com.example.data.local.ArtistSummary
+import com.example.data.local.MediaSourceEntity
 import com.example.data.local.PlaylistWithCount
+import com.example.data.local.SourceType
 import com.example.data.local.TrackEntity
 import com.example.data.local.TrackOrigin
 import com.example.data.local.TrackWithDownload
@@ -119,6 +124,7 @@ private sealed interface LibraryDrilldown {
 fun LibraryScreen(
     viewModel: PureBitViewModel,
     workspaceMode: LibraryWorkspaceMode,
+    sources: List<MediaSourceEntity> = emptyList(),
     allTracks: List<TrackWithDownload>,
     albums: List<AlbumSummary>,
     artists: List<ArtistSummary>,
@@ -141,17 +147,45 @@ fun LibraryScreen(
     val ext = LocalPureBitColors.current
     var selectedTab by remember { mutableStateOf(LibraryTab.TRACKS) }
     var activeFilter by remember { mutableStateOf(QualityFilter.ALL) }
+    var activeSourceFilter by remember { mutableStateOf<LibrarySourceFilter>(LibrarySourceFilter.AllSources) }
     var searchQuery by remember { mutableStateOf("") }
     var drilldown by remember { mutableStateOf<LibraryDrilldown?>(null) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var trackForPlaylistPicker by remember { mutableStateOf<TrackEntity?>(null) }
 
+    val sourceFilterOptions = remember(sources) { buildLibrarySourceFilterOptions(sources) }
+    LaunchedEffect(sourceFilterOptions) {
+        if (!isSourceFilterStillValid(activeSourceFilter, sourceFilterOptions)) {
+            activeSourceFilter = LibrarySourceFilter.AllSources
+        }
+    }
+
     BackHandler(enabled = drilldown != null) {
         drilldown = null
     }
 
-    val filteredTracks = remember(allTracks, activeFilter, searchQuery, selectedTab) {
-        allTracks.filter { item ->
+    val sourceScopedTracks = remember(allTracks, activeSourceFilter) {
+        filterTracksBySource(allTracks, activeSourceFilter)
+    }
+
+    val scopedAlbums = remember(albums, sourceScopedTracks, activeSourceFilter) {
+        if (activeSourceFilter == LibrarySourceFilter.AllSources) {
+            albums
+        } else {
+            deriveAlbumsFromTracks(sourceScopedTracks)
+        }
+    }
+
+    val scopedArtists = remember(artists, sourceScopedTracks, activeSourceFilter) {
+        if (activeSourceFilter == LibrarySourceFilter.AllSources) {
+            artists
+        } else {
+            deriveArtistsFromTracks(sourceScopedTracks)
+        }
+    }
+
+    val filteredTracks = remember(sourceScopedTracks, activeFilter, searchQuery, selectedTab) {
+        sourceScopedTracks.filter { item ->
             val t = item.track
             val tabMatches = if (selectedTab == LibraryTab.FAVORITES) t.isFavorite else true
             val filterMatches = when (activeFilter) {
@@ -298,7 +332,7 @@ fun LibraryScreen(
             DrilldownView(
                 drilldown = currentDrill,
                 viewModel = viewModel,
-                allTracks = allTracks,
+                allTracks = sourceScopedTracks,
                 vaultSignatures = vaultSignatures,
                 currentTrackId = currentTrackId,
                 bottomContentPadding = bottomContentPadding,
@@ -326,6 +360,86 @@ fun LibraryScreen(
                     .padding(horizontal = 16.dp, vertical = 4.dp)
                     .testTag("library_search_input")
             )
+
+            // 1-Tap Source Filter Strip (appears when cloud/OpenSubsonic or multiple sources exist)
+            if (sourceFilterOptions.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.testTag("library_source_filter_row")
+                ) {
+                    items(
+                        items = sourceFilterOptions,
+                        key = { option ->
+                            when (option) {
+                                LibrarySourceFilter.AllSources -> "all"
+                                LibrarySourceFilter.LocalOnly -> "local"
+                                is LibrarySourceFilter.SpecificSource -> option.sourceId
+                            }
+                        }
+                    ) { option ->
+                        val isSelected = activeSourceFilter == option
+                        val isOpenSubsonicOption = option is LibrarySourceFilter.SpecificSource &&
+                            option.sourceType == SourceType.OPENSUBSONIC
+                        val label = when (option) {
+                            LibrarySourceFilter.AllSources -> stringResource(R.string.library_source_all)
+                            LibrarySourceFilter.LocalOnly -> stringResource(R.string.library_source_local)
+                            is LibrarySourceFilter.SpecificSource -> option.label
+                        }
+                        val icon = when (option) {
+                            LibrarySourceFilter.AllSources -> Icons.Outlined.LibraryMusic
+                            LibrarySourceFilter.LocalOnly -> Icons.Outlined.Folder
+                            is LibrarySourceFilter.SpecificSource -> when (option.sourceType) {
+                                SourceType.OPENSUBSONIC -> Icons.Outlined.Dns
+                                SourceType.LOCAL_FOLDER -> Icons.Outlined.Folder
+                                else -> Icons.Outlined.CloudQueue
+                            }
+                        }
+                        val chipTag = when (option) {
+                            LibrarySourceFilter.AllSources -> "source_filter_all"
+                            LibrarySourceFilter.LocalOnly -> "source_filter_local"
+                            is LibrarySourceFilter.SpecificSource -> "source_filter_${option.sourceId}"
+                        }
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { activeSourceFilter = option },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = if (isOpenSubsonicOption) {
+                                    ext.hiResGoldContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                },
+                                selectedLabelColor = if (isOpenSubsonicOption) {
+                                    ext.hiResGold
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                },
+                                selectedLeadingIconColor = if (isOpenSubsonicOption) {
+                                    ext.hiResGold
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                }
+                            ),
+                            modifier = Modifier.testTag(chipTag)
+                        )
+                    }
+                }
+            }
 
             // Segmented Tabs
             ScrollableTabRow(
@@ -389,9 +503,9 @@ fun LibraryScreen(
                         LibraryEmptyState(
                             title = if (allTracks.isEmpty()) "Your Audiophile Catalog Is Ready" else "No Matching Tracks",
                             subtitle = if (allTracks.isEmpty()) {
-                                "Link a local lossless folder, connect a WebDAV server, or add a direct HTTPS FLAC stream from Sources."
+                                "Link a local lossless folder, connect an OpenSubsonic or WebDAV server, or add a direct HTTPS FLAC stream from Sources."
                             } else {
-                                "Adjust your quality filter or search query to reveal more recordings."
+                                "Adjust your source filter, quality filter, or search query to reveal more recordings."
                             },
                             showAddSourcesButton = allTracks.isEmpty(),
                             onOpenSources = onOpenSources
@@ -450,16 +564,20 @@ fun LibraryScreen(
                 }
 
                 LibraryTab.ALBUMS -> {
-                    val filteredAlbums = remember(albums, searchQuery) {
-                        if (searchQuery.isBlank()) albums
-                        else albums.filter {
+                    val filteredAlbums = remember(scopedAlbums, searchQuery) {
+                        if (searchQuery.isBlank()) scopedAlbums
+                        else scopedAlbums.filter {
                             it.album.contains(searchQuery, true) || it.artist.contains(searchQuery, true)
                         }
                     }
                     if (filteredAlbums.isEmpty()) {
                         LibraryEmptyState(
-                            title = "No Albums Indexed Yet",
-                            subtitle = "Add a local folder or personal WebDAV source to browse your collection by album cover.",
+                            title = if (allTracks.isEmpty()) "No Albums Indexed Yet" else "No Matching Albums",
+                            subtitle = if (allTracks.isEmpty()) {
+                                "Add a local folder or connect an OpenSubsonic / WebDAV server to browse your collection by album cover."
+                            } else {
+                                "Switch your source filter or clear your search to view more albums."
+                            },
                             showAddSourcesButton = allTracks.isEmpty(),
                             onOpenSources = onOpenSources
                         )
@@ -532,14 +650,18 @@ fun LibraryScreen(
                 }
 
                 LibraryTab.ARTISTS -> {
-                    val filteredArtists = remember(artists, searchQuery) {
-                        if (searchQuery.isBlank()) artists
-                        else artists.filter { it.artist.contains(searchQuery, true) }
+                    val filteredArtists = remember(scopedArtists, searchQuery) {
+                        if (searchQuery.isBlank()) scopedArtists
+                        else scopedArtists.filter { it.artist.contains(searchQuery, true) }
                     }
                     if (filteredArtists.isEmpty()) {
                         LibraryEmptyState(
-                            title = "No Artists Indexed",
-                            subtitle = "Scan local folders or connect a personal cloud server to organize by artist.",
+                            title = if (allTracks.isEmpty()) "No Artists Indexed" else "No Matching Artists",
+                            subtitle = if (allTracks.isEmpty()) {
+                                "Scan local folders or connect an OpenSubsonic / WebDAV server to organize by artist."
+                            } else {
+                                "Switch your source filter or clear your search to view more artists."
+                            },
                             showAddSourcesButton = allTracks.isEmpty(),
                             onOpenSources = onOpenSources
                         )

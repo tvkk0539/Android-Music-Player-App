@@ -46,6 +46,9 @@ import com.example.lyrics.LyricsDocument
 import com.example.source.ExternalAudioResolver
 import com.example.source.ScanProgress
 import com.example.source.WebDavItem
+import com.example.source.opensubsonic.OpenSubsonicAuthMode
+import com.example.source.opensubsonic.OpenSubsonicAuthSigner
+import com.example.source.opensubsonic.OpenSubsonicServerInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -165,6 +168,7 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
     private val downloadController = app.downloadManagerController
     private val offlineLyricsRepository = app.offlineLyricsRepository
     private val externalAudioResolver = app.externalAudioResolver
+    private val openSubsonicSyncEngine = app.openSubsonicSyncEngine
 
     val settings: StateFlow<AudioEngineSettings> = repository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AudioEngineSettings())
@@ -572,6 +576,59 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // OpenSubsonic / Subsonic 1.16.1 Source
+    fun testOpenSubsonicConnection(
+        baseUrl: String,
+        username: String,
+        secret: String,
+        authMode: OpenSubsonicAuthMode,
+        onResult: (Result<OpenSubsonicServerInfo>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = openSubsonicSyncEngine.testConnection(
+                baseUrl = baseUrl,
+                username = username,
+                secret = secret,
+                authMode = authMode
+            )
+            onResult(res)
+        }
+    }
+
+    fun saveAndSyncOpenSubsonic(
+        name: String,
+        baseUrl: String,
+        username: String,
+        secret: String,
+        authMode: OpenSubsonicAuthMode
+    ) {
+        viewModelScope.launch {
+            _snackbarEvents.tryEmit("Connecting and syncing OpenSubsonic catalog...")
+            val res = openSubsonicSyncEngine.saveAndSyncServer(
+                name = name,
+                baseUrl = baseUrl,
+                username = username,
+                secret = secret,
+                authMode = authMode
+            ) { progress ->
+                _scanProgress.value = progress
+            }
+            res.onSuccess { syncResult ->
+                val recon = vaultReconciliation.reconcileAll(triggerReason = "opensubsonic_scan")
+                val count = syncResult.syncedTrackCount
+                val vaultSuffix = if (recon.reviewNeededCount > 0) {
+                    " · ${recon.reviewNeededCount} Vault match${if (recon.reviewNeededCount == 1) "" else "es"} to review"
+                } else ""
+                _snackbarEvents.tryEmit(
+                    "Synced $count track${if (count == 1) "" else "s"} from '${syncResult.source.name}'$vaultSuffix"
+                )
+            }.onFailure { err ->
+                val safeMsg = OpenSubsonicAuthSigner.redactUrl(err.localizedMessage ?: "Check server URL & credentials")
+                _snackbarEvents.tryEmit("OpenSubsonic sync failed: $safeMsg")
+            }
+        }
+    }
+
     fun rescanSource(source: MediaSourceEntity) {
         viewModelScope.launch {
             when (source.type) {
@@ -588,6 +645,16 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
                         vaultReconciliation.reconcileAll(triggerReason = "rescan_webdav")
                         _snackbarEvents.tryEmit("Synced '${source.name}' ($c tracks)")
                     }.onFailure { e -> _snackbarEvents.tryEmit("WebDAV sync failed: ${e.localizedMessage}") }
+                }
+                SourceType.OPENSUBSONIC -> {
+                    val res = openSubsonicSyncEngine.syncExistingSource(source) { _scanProgress.value = it }
+                    res.onSuccess { c ->
+                        vaultReconciliation.reconcileAll(triggerReason = "rescan_opensubsonic")
+                        _snackbarEvents.tryEmit("Synced '${source.name}' ($c tracks)")
+                    }.onFailure { e ->
+                        val safeMsg = OpenSubsonicAuthSigner.redactUrl(e.localizedMessage ?: "Sync error")
+                        _snackbarEvents.tryEmit("OpenSubsonic sync failed: $safeMsg")
+                    }
                 }
                 SourceType.DIRECT_URL -> {
                     if (source.rootUri.startsWith("http")) {
@@ -617,6 +684,8 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
                     SourceType.LOCAL_FOLDER -> localScanner.scanExistingSource(source) { _scanProgress.value = it }
                         .onSuccess { total += it }
                     SourceType.WEBDAV -> webDavClient.indexExistingSource(source) { _scanProgress.value = it }
+                        .onSuccess { total += it }
+                    SourceType.OPENSUBSONIC -> openSubsonicSyncEngine.syncExistingSource(source) { _scanProgress.value = it }
                         .onSuccess { total += it }
                 }
             }

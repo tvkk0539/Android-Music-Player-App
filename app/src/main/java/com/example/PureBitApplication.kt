@@ -1,6 +1,10 @@
 package com.example
 
 import android.app.Application
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.example.audio.PlaybackController
 import com.example.audio.UsbDacAudioController
 import com.example.cloud.GoogleDriveAuthManager
@@ -18,14 +22,18 @@ import com.example.source.DirectUrlImporter
 import com.example.source.ExternalAudioResolver
 import com.example.source.LocalFolderScanner
 import com.example.source.WebDavClient
+import com.example.source.opensubsonic.OpenSubsonicAuthInterceptor
+import com.example.source.opensubsonic.OpenSubsonicClient
+import com.example.source.opensubsonic.OpenSubsonicSyncEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.TimeUnit
 
-class PureBitApplication : Application() {
+class PureBitApplication : Application(), ImageLoaderFactory {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -63,6 +71,10 @@ class PureBitApplication : Application() {
         private set
     lateinit var externalAudioResolver: ExternalAudioResolver
         private set
+    lateinit var openSubsonicClient: OpenSubsonicClient
+        private set
+    lateinit var openSubsonicSyncEngine: OpenSubsonicSyncEngine
+        private set
 
     override fun onCreate() {
         // Install global crash catcher first so even early startup crashes are captured
@@ -84,6 +96,7 @@ class PureBitApplication : Application() {
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .followRedirects(true)
+            .addInterceptor(OpenSubsonicAuthInterceptor(preferences))
             .addInterceptor { chain ->
                 val original = chain.request()
                 if (original.header("Authorization") != null) {
@@ -109,6 +122,8 @@ class PureBitApplication : Application() {
         googleDriveVaultClient = GoogleDriveVaultClient(okHttpClient)
         offlineLyricsRepository = OfflineLyricsRepository(this, repository)
         externalAudioResolver = ExternalAudioResolver(this, repository)
+        openSubsonicClient = OpenSubsonicClient(okHttpClient)
+        openSubsonicSyncEngine = OpenSubsonicSyncEngine(openSubsonicClient, repository)
 
         // Attach lock-free live audio engine snapshot to crash & diagnostic reports
         CrashReportManager.registerLiveContextProvider {
@@ -128,5 +143,29 @@ class PureBitApplication : Application() {
                 }
             )
         }
+    }
+
+    /**
+     * Provides a shared Coil [ImageLoader] backed by PureBit's authenticated [okHttpClient]
+     * so unsigned OpenSubsonic `/rest/getCoverArt` URLs are signed dynamically on cache misses
+     * and disk-cached across launches under deterministic unsigned keys.
+     */
+    override fun newImageLoader(): ImageLoader {
+        return ImageLoader.Builder(this)
+            .okHttpClient { okHttpClient }
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.20)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(File(cacheDir, "coil_artwork_cache"))
+                    .maxSizeBytes(64L * 1024L * 1024L)
+                    .build()
+            }
+            .respectCacheHeaders(false)
+            .crossfade(false)
+            .build()
     }
 }

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -56,10 +57,14 @@ import com.example.audio.AudioTagInspector
 import com.example.audio.ExtendedAudioTags
 import com.example.audio.PlaybackUiState
 import com.example.audio.SignalPathState
+import com.example.data.local.MediaSourceEntity
+import com.example.data.local.SourceType
 import com.example.data.local.TrackEntity
 import com.example.data.local.TrackOrigin
 import com.example.data.local.TrackWithDownload
 import com.example.source.ExternalAudioResolver
+import com.example.source.opensubsonic.OpenSubsonicAuthSigner
+import com.example.source.opensubsonic.OpenSubsonicDownloadResolver
 import com.example.ui.LyricsUiState
 import com.example.ui.components.AlbumArtwork
 import com.example.ui.components.AudioSpecBadge
@@ -85,6 +90,7 @@ fun TrackDetailsBottomSheet(
     signalPath: SignalPathState,
     lyricsState: LyricsUiState,
     isInVault: Boolean,
+    source: MediaSourceEntity? = null,
     onInspectSignalPath: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -94,6 +100,8 @@ fun TrackDetailsBottomSheet(
     val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isExternal = ExternalAudioResolver.isTransientExternalTrack(track)
+    val isOpenSubsonic = source?.type == SourceType.OPENSUBSONIC ||
+        OpenSubsonicDownloadResolver.isOpenSubsonicTrack(track)
     val effectiveDurationMs = playback.durationMs.takeIf { it > 0L } ?: track.durationMs
 
     // Fast on-demand single-file tag enrichment so Composer, Disc #, Release Date,
@@ -160,15 +168,16 @@ fun TrackDetailsBottomSheet(
         else -> track.codec.uppercase(Locale.US)
     }
 
-    val originLabel = when {
-        isExternal -> "External File (Open with PureBit)"
-        track.sourceType == TrackOrigin.CLOUD -> "Personal Cloud (WebDAV / Stream)"
-        else -> "Local Lossless Library"
-    }
+    val originLabel = resolveTrackOriginLabel(
+        track = track,
+        source = source,
+        isExternal = isExternal
+    )
 
     val deliveryLabel = when {
         playback.playingFromOfflineCache -> "Playing from Offline Cache"
         current.isOfflineReady -> "Downloaded Offline"
+        isOpenSubsonic -> "Streaming Raw Lossless (format=raw)"
         track.sourceType == TrackOrigin.CLOUD -> "Streaming Over Network"
         else -> "Direct On-Device Read"
     }
@@ -182,9 +191,15 @@ fun TrackDetailsBottomSheet(
         else -> "No offline lyrics attached"
     }
 
-    val fileLocationLabel = track.relativePath
-        .takeIf { it.isNotBlank() }
-        ?: track.streamUri
+    val serverUrlLabel = source?.rootUri
+        ?.takeIf { it.isNotBlank() && (isOpenSubsonic || source.type == SourceType.WEBDAV) }
+        ?.let { sanitizeTrackDisplayLocation(it) }
+
+    val fileLocationLabel = sanitizeTrackDisplayLocation(
+        track.relativePath
+            .takeIf { it.isNotBlank() }
+            ?: track.streamUri
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -230,6 +245,7 @@ fun TrackDetailsBottomSheet(
                             bitrate = bitrateValue,
                             channels = channelLabel,
                             origin = originLabel,
+                            serverUrl = serverUrlLabel,
                             path = fileLocationLabel
                         )
                         clipboard.setText(AnnotatedString(summary))
@@ -308,6 +324,14 @@ fun TrackDetailsBottomSheet(
                                 icon = Icons.Filled.DownloadDone,
                                 containerColor = ext.verifiedEmeraldContainer,
                                 contentColor = ext.verifiedEmerald
+                            )
+                        }
+                        if (isOpenSubsonic) {
+                            DetailsStatusChip(
+                                label = "OPENSUBSONIC",
+                                icon = Icons.Outlined.Dns,
+                                containerColor = ext.hiResGoldContainer,
+                                contentColor = ext.hiResGold
                             )
                         }
                         if (isExternal) {
@@ -480,6 +504,10 @@ fun TrackDetailsBottomSheet(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         MetadataFieldRow(label = "ORIGIN", value = originLabel)
+                        if (!serverUrlLabel.isNullOrBlank()) {
+                            HorizontalDivider(color = ext.hairlineBorder)
+                            MetadataFieldRow(label = "SERVER URL", value = serverUrlLabel)
+                        }
                         HorizontalDivider(color = ext.hairlineBorder)
                         MetadataFieldRow(label = "DELIVERY", value = deliveryLabel)
                         HorizontalDivider(color = ext.hairlineBorder)
@@ -624,6 +652,36 @@ private fun DetailsStatusChip(
     }
 }
 
+internal fun resolveTrackOriginLabel(
+    track: TrackEntity,
+    source: MediaSourceEntity?,
+    isExternal: Boolean
+): String = when {
+    isExternal -> "External File (Open with PureBit)"
+    source?.type == SourceType.OPENSUBSONIC || OpenSubsonicDownloadResolver.isOpenSubsonicTrack(track) -> {
+        val serverName = source?.name?.trim().orEmpty()
+        if (serverName.isNotEmpty()) "OpenSubsonic Server ($serverName)" else "OpenSubsonic Server"
+    }
+    source?.type == SourceType.WEBDAV -> {
+        val serverName = source.name.trim()
+        if (serverName.isNotEmpty()) "WebDAV Cloud ($serverName)" else "WebDAV Cloud Server"
+    }
+    source?.type == SourceType.DIRECT_URL -> "Direct HTTPS Stream"
+    track.sourceType == TrackOrigin.CLOUD -> "Personal Cloud (WebDAV / Stream)"
+    else -> "Local Lossless Library"
+}
+
+internal fun sanitizeTrackDisplayLocation(rawLocation: String): String {
+    val trimmed = rawLocation.trim()
+    return if (trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("https://", ignoreCase = true)
+    ) {
+        OpenSubsonicAuthSigner.redactUrl(trimmed)
+    } else {
+        trimmed
+    }
+}
+
 private fun buildTrackDetailsSummary(
     track: TrackEntity,
     albumArtist: String,
@@ -640,6 +698,7 @@ private fun buildTrackDetailsSummary(
     bitrate: String,
     channels: String,
     origin: String,
+    serverUrl: String?,
     path: String
 ): String = buildString {
     appendLine("Title: ${track.title}")
@@ -662,5 +721,6 @@ private fun buildTrackDetailsSummary(
     appendLine("Format: ${track.codec.uppercase(Locale.US)} · $resolution · $bitrate · $channels")
     if (track.fileSizeBytes > 0L) appendLine("Size: ${formatFileSize(track.fileSizeBytes)}")
     appendLine("Source: $origin")
-    append("Path: $path")
+    if (!serverUrl.isNullOrBlank()) appendLine("Server: ${sanitizeTrackDisplayLocation(serverUrl)}")
+    append("Path: ${sanitizeTrackDisplayLocation(path)}")
 }

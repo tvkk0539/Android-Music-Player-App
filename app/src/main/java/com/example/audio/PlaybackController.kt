@@ -16,6 +16,8 @@ import com.example.data.local.TrackWithDownload
 import com.example.data.repo.PureBitRepository
 import com.example.diagnostics.CrashReportManager
 import com.example.source.ExternalAudioResolver
+import com.example.source.opensubsonic.OpenSubsonicAuthSigner
+import com.example.source.opensubsonic.OpenSubsonicDownloadResolver
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -112,17 +114,20 @@ class PlaybackController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            Log.e("PlaybackController", "Playback error: ${error.errorCodeName}", error)
+            val safeErrorMessage = OpenSubsonicAuthSigner.redactUrl(
+                error.localizedMessage ?: "Unable to decode or reach audio stream (${error.errorCodeName})."
+            )
+            Log.e("PlaybackController", "Playback error (${error.errorCodeName}): $safeErrorMessage")
             CrashReportManager.recordNonFatal(
                 tag = "ExoPlayer",
-                message = "Playback failed (${error.errorCodeName}): ${error.localizedMessage ?: "Unknown decoder/stream error"}",
+                message = "Playback failed (${error.errorCodeName}): $safeErrorMessage",
                 throwable = error
             )
             _state.update {
                 it.copy(
                     isPlaying = false,
                     isBuffering = false,
-                    errorMessage = error.localizedMessage ?: "Unable to decode or reach audio stream (${error.errorCodeName})."
+                    errorMessage = safeErrorMessage
                 )
             }
         }
@@ -354,7 +359,8 @@ class PlaybackController(
         val (resolvedUri, fromOfflineCache) = if (offlineFile != null) {
             Uri.fromFile(offlineFile) to true
         } else {
-            Uri.parse(item.track.streamUri) to false
+            val streamUrl = OpenSubsonicDownloadResolver.ensureRawPlaybackStreamUrl(item.track)
+            Uri.parse(streamUrl) to false
         }
 
         val artworkUri = item.track.artworkPath?.let { path ->

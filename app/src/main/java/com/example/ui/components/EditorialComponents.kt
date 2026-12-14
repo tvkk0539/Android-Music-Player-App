@@ -67,27 +67,53 @@ import com.example.ui.theme.MonoSpecStyle
 import java.io.File
 import java.util.Locale
 
+/**
+ * Builds a memoized Coil [ImageRequest] supporting both:
+ * 1. Authenticated remote artwork URLs (e.g. unsigned OpenSubsonic `/rest/getCoverArt`), cached
+ *    deterministically by their unsigned URL while [OpenSubsonicAuthInterceptor] signs network fetches.
+ * 2. Local extracted/folder artwork files in app-private storage.
+ */
+@Composable
+fun rememberPureBitArtworkRequest(artworkPath: String?): ImageRequest? {
+    val context = LocalContext.current
+    val trimmed = artworkPath?.trim().orEmpty()
+    if (trimmed.isEmpty()) return null
+
+    val isRemoteUrl = trimmed.startsWith("https://", ignoreCase = true) ||
+        trimmed.startsWith("http://", ignoreCase = true)
+
+    return if (isRemoteUrl) {
+        remember(trimmed) {
+            ImageRequest.Builder(context)
+                .data(trimmed)
+                .memoryCacheKey(trimmed)
+                .diskCacheKey(trimmed)
+                .crossfade(false)
+                .allowHardware(false)
+                .build()
+        }
+    } else {
+        val file = File(trimmed).takeIf { it.exists() && it.length() > 0L }
+        remember(file?.absolutePath, file?.lastModified(), file?.length()) {
+            file?.let { artFile ->
+                ImageRequest.Builder(context)
+                    .data(artFile)
+                    .crossfade(false)
+                    .allowHardware(false)
+                    .build()
+            }
+        }
+    }
+}
+
 @Composable
 fun AlbumArtwork(
     artworkPath: String?,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 8.dp
 ) {
-    val context = LocalContext.current
     val shape = RoundedCornerShape(cornerRadius)
-    val file = artworkPath
-        ?.takeIf { it.isNotBlank() }
-        ?.let { File(it) }
-        ?.takeIf { it.exists() && it.length() > 0L }
-    val imageRequest = remember(file?.absolutePath, file?.lastModified(), file?.length()) {
-        file?.let { artFile ->
-            ImageRequest.Builder(context)
-                .data(artFile)
-                .crossfade(false)
-                .allowHardware(false)
-                .build()
-        }
-    }
+    val imageRequest = rememberPureBitArtworkRequest(artworkPath)
 
     Box(
         modifier = modifier

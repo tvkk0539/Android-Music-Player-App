@@ -1,0 +1,290 @@
+package com.example.source.opensubsonic
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.IOException
+
+/**
+ * Universal, server-agnostic OpenSubsonic & Subsonic 1.16.1 REST client.
+ *
+ * All network and JSON parsing operations execute strictly on [Dispatchers.IO].
+ * Supports Navidrome, Gonic, Airsonic-Advanced, LMS, Ampache, Funkwhale,
+ * Jellyfin Subsonic plugins, and custom self-hosted servers.
+ */
+class OpenSubsonicClient(
+    private val okHttpClient: OkHttpClient
+) {
+
+    /**
+     * Verifies server reachability & credentials via `/rest/ping`, then probes
+     * `/rest/getOpenSubsonicExtensions` (gracefully ignoring 404/unsupported on classic servers).
+     */
+    suspend fun pingAndProbe(credentials: OpenSubsonicCredentials): OpenSubsonicServerInfo =
+        withContext(Dispatchers.IO) {
+            val normalizedBase = OpenSubsonicAuthSigner.normalizeBaseUrl(credentials.baseUrl)
+            val normalizedCreds = credentials.copy(baseUrl = normalizedBase)
+
+            val pingBody = executeJsonGet(normalizedCreds, endpoint = "ping")
+            val baseInfo = OpenSubsonicJsonParser.parsePing(normalizedBase, pingBody)
+
+            val extensions = runCatching {
+                val extBody = executeJsonGet(normalizedCreds, endpoint = "getOpenSubsonicExtensions")
+                OpenSubsonicJsonParser.parseExtensions(extBody)
+            }.getOrDefault(emptyList())
+
+            baseInfo.copy(
+                isOpenSubsonic = baseInfo.isOpenSubsonic || extensions.isNotEmpty(),
+                extensions = extensions
+            )
+        }
+
+    /**
+     * Fetches the full audio catalog from an OpenSubsonic/Subsonic server.
+     *
+     * Strategy:
+     * 1. Primary fast path: Paginated `/rest/getAlbumList2?type=alphabeticalByName` + `/rest/getAlbum`.
+     * 2. Universal fallback: If the server returns 0 albums or lacks ID3 tag endpoints, falls back
+     *    to folder-based `/rest/getIndexes` + bounded BFS traversal of `/rest/getMusicDirectory`.
+     */
+    suspend fun fetchAllCatalogSongs(
+        credentials: OpenSubsonicCredentials,
+        onProgress: (scannedAlbums: Int, scannedSongs: Int, currentLabel: String) -> Unit = { _, _, _ -> }
+    ): List<OpenSubsonicSong> = withContext(Dispatchers.IO) {
+        val normalizedCreds = credentials.copy(
+            baseUrl = OpenSubsonicAuthSigner.normalizeBaseUrl(credentials.baseUrl)
+        )
+
+        val albumResult = runCatching {
+            fetchViaAlbumList2(normalizedCreds, onProgress)
+        }
+
+        val albumSongs = albumResult.getOrNull()
+        if (!albumSongs.isNullOrEmpty()) {
+            return@withContext albumSongs
+        }
+
+        // Fallback to classic directory tree traversal for minimal/custom Subsonic servers
+        val folderSongs = runCatching {
+            fetchViaMusicDirectories(normalizedCreds, onProgress)
+        }.getOrNull()
+
+        if (!folderSongs.isNullOrEmpty()) {
+            return@withContext folderSongs
+        }
+
+        // Propagate original albumList2 failure if both strategies returned nothing and albumList2 errored
+        albumResult.exceptionOrNull()?.let { throw it }
+        emptyList()
+    }
+
+    suspend fun fetchPlaylists(credentials: OpenSubsonicCredentials): List<OpenSubsonicPlaylistSummary> =
+        withContext(Dispatchers.IO) {
+            val normalizedCreds = credentials.copy(
+                baseUrl = OpenSubsonicAuthSigner.normalizeBaseUrl(credentials.baseUrl)
+            )
+            val body = executeJsonGet(normalizedCreds, endpoint = "getPlaylists")
+            OpenSubsonicJsonParser.parsePlaylists(body)
+        }
+
+    suspend fun fetchPlaylistSongs(
+        credentials: OpenSubsonicCredentials,
+        playlistId: String
+    ): List<OpenSubsonicSong> = withContext(Dispatchers.IO) {
+        val normalizedCreds = credentials.copy(
+            baseUrl = OpenSubsonicAuthSigner.normalizeBaseUrl(credentials.baseUrl)
+        )
+        val body = executeJsonGet(
+            credentials = normalizedCreds,
+            endpoint = "getPlaylist",
+            params = mapOf("id" to playlistId)
+        )
+        OpenSubsonicJsonParser.parsePlaylistSongs(body)
+    }
+
+    /**
+     * Strictly on-demand server lyrics fetch (called only when user manually requests it
+     * or explicitly opts in; never invoked automatically during sync or playback by default).
+     */
+    suspend fun fetchOptionalLyrics(
+        credentials: OpenSubsonicCredentials,
+        songId: String,
+        artist: String = "",
+        title: String = ""
+    ): OpenSubsonicLyricsPayload? = withContext(Dispatchers.IO) {
+        val normalizedCreds = credentials.copy(
+            baseUrl = OpenSubsonicAuthSigner.normalizeBaseUrl(credentials.baseUrl)
+        )
+
+        val structured = runCatching {
+            val body = executeJsonGet(
+                credentials = normalizedCreds,
+                endpoint = "getLyricsBySongId",
+                params = mapOf("id" to songId)
+            )
+            OpenSubsonicJsonParser.parseLyricsBySongId(body)
+        }.getOrNull()
+
+        if (structured != null) return@withContext structured
+
+        if (artist.isNotBlank() || title.isNotBlank()) {
+            val params = buildMap {
+                if (artist.isNotBlank()) put("artist", artist)
+                if (title.isNotBlank()) put("title", title)
+            }
+            return@withContext runCatching {
+                val body = executeJsonGet(
+                    credentials = normalizedCreds,
+                    endpoint = "getLyrics",
+                    params = params
+                )
+                OpenSubsonicJsonParser.parseClassicLyrics(body)
+            }.getOrNull()
+        }
+
+        null
+    }
+
+    private fun fetchViaAlbumList2(
+        credentials: OpenSubsonicCredentials,
+        onProgress: (scannedAlbums: Int, scannedSongs: Int, currentLabel: String) -> Unit
+    ): List<OpenSubsonicSong> {
+        val albums = mutableListOf<OpenSubsonicAlbumSummary>()
+        val seenAlbumIds = HashSet<String>()
+        var offset = 0
+        var pages = 0
+
+        while (pages < MAX_ALBUM_PAGES) {
+            val pageBody = executeJsonGet(
+                credentials = credentials,
+                endpoint = "getAlbumList2",
+                params = mapOf(
+                    "type" to "alphabeticalByName",
+                    "size" to ALBUM_PAGE_SIZE.toString(),
+                    "offset" to offset.toString()
+                )
+            )
+            val pageAlbums = OpenSubsonicJsonParser.parseAlbumList2(pageBody)
+            if (pageAlbums.isEmpty()) break
+
+            var newCount = 0
+            pageAlbums.forEach { album ->
+                if (seenAlbumIds.add(album.id)) {
+                    albums.add(album)
+                    newCount++
+                }
+            }
+            // Protect against broken custom servers ignoring `offset` and looping the same page
+            if (newCount == 0 || pageAlbums.size < ALBUM_PAGE_SIZE) break
+
+            offset += pageAlbums.size
+            pages++
+        }
+
+        val allSongs = LinkedHashMap<String, OpenSubsonicSong>()
+        albums.forEachIndexed { index, album ->
+            val albumBody = executeJsonGet(
+                credentials = credentials,
+                endpoint = "getAlbum",
+                params = mapOf("id" to album.id)
+            )
+            val songs = OpenSubsonicJsonParser.parseAlbumSongs(albumBody)
+            songs.forEach { song ->
+                allSongs[song.id] = song
+            }
+            onProgress(index + 1, allSongs.size, album.name)
+        }
+        return allSongs.values.toList()
+    }
+
+    private fun fetchViaMusicDirectories(
+        credentials: OpenSubsonicCredentials,
+        onProgress: (scannedAlbums: Int, scannedSongs: Int, currentLabel: String) -> Unit
+    ): List<OpenSubsonicSong> {
+        val indexesBody = executeJsonGet(credentials, endpoint = "getIndexes")
+        val rootIds = OpenSubsonicJsonParser.parseIndexDirectoryIds(indexesBody)
+        if (rootIds.isEmpty()) return emptyList()
+
+        val queue = ArrayDeque(rootIds)
+        val visitedDirs = HashSet<String>(rootIds)
+        val allSongs = LinkedHashMap<String, OpenSubsonicSong>()
+        var dirsScanned = 0
+
+        while (queue.isNotEmpty() && dirsScanned < MAX_DIRECTORY_VISITS) {
+            val dirId = queue.removeFirst()
+            dirsScanned++
+
+            val dirResult = runCatching {
+                val body = executeJsonGet(
+                    credentials = credentials,
+                    endpoint = "getMusicDirectory",
+                    params = mapOf("id" to dirId)
+                )
+                OpenSubsonicJsonParser.parseMusicDirectory(body)
+            }.getOrNull() ?: continue
+
+            dirResult.subDirectoryIds.forEach { subId ->
+                if (visitedDirs.add(subId)) {
+                    queue.addLast(subId)
+                }
+            }
+            dirResult.songs.forEach { song ->
+                allSongs[song.id] = song
+            }
+            val label = dirResult.songs.lastOrNull()?.album ?: "Directory $dirsScanned"
+            onProgress(dirsScanned, allSongs.size, label)
+        }
+
+        return allSongs.values.toList()
+    }
+
+    private fun executeJsonGet(
+        credentials: OpenSubsonicCredentials,
+        endpoint: String,
+        params: Map<String, String> = emptyMap()
+    ): String {
+        val unsignedUrl = OpenSubsonicAuthSigner.buildUnsignedEndpointUrl(
+            baseUrl = credentials.baseUrl,
+            endpoint = endpoint,
+            params = params,
+            includeJsonFormat = true
+        )
+        val signedUrl = OpenSubsonicAuthSigner.signUrl(unsignedUrl, credentials)
+        val request = Request.Builder()
+            .url(signedUrl)
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        return try {
+            okHttpClient.newCall(request).execute().use { response ->
+                val bodyText = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val safeUrl = OpenSubsonicAuthSigner.redactUrl(unsignedUrl.toString())
+                    throw OpenSubsonicException(
+                        message = "HTTP ${response.code} from $safeUrl"
+                    )
+                }
+                if (bodyText.isBlank()) {
+                    throw OpenSubsonicException(message = "Empty response from OpenSubsonic server.")
+                }
+                bodyText
+            }
+        } catch (e: OpenSubsonicException) {
+            throw e
+        } catch (e: IOException) {
+            val safeUrl = OpenSubsonicAuthSigner.redactUrl(unsignedUrl.toString())
+            throw OpenSubsonicException(
+                message = "Could not reach server ($safeUrl): ${e.localizedMessage ?: "Network error"}",
+                cause = e
+            )
+        }
+    }
+
+    companion object {
+        private const val ALBUM_PAGE_SIZE = 500
+        private const val MAX_ALBUM_PAGES = 100
+        private const val MAX_DIRECTORY_VISITS = 4_000
+    }
+}

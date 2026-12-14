@@ -483,6 +483,7 @@ fun PureBitAppShell(
                             PureBitTab.LIBRARY -> LibraryScreen(
                                 viewModel = viewModel,
                                 workspaceMode = settings.workspaceMode,
+                                sources = sources,
                                 allTracks = allTracks,
                                 albums = albums,
                                 artists = artists,
@@ -678,12 +679,16 @@ fun PureBitAppShell(
             } else {
                 activeTrackEntity?.isFavorite == true
             }
+            val activeTrackSource = remember(activeTrackEntity?.sourceId, sources) {
+                activeTrackEntity?.sourceId?.let { sid -> sources.firstOrNull { it.id == sid } }
+            }
             FullNowPlayingOverlay(
                 playback = playback,
                 signalPath = signalPath,
                 lyricsState = lyricsState,
                 isInVault = isInVault,
                 isActiveFavorite = isActiveFavorite,
+                activeTrackSource = activeTrackSource,
                 onCollapse = { showNowPlaying = false },
                 onTogglePlayPause = { viewModel.togglePlayPause() },
                 onSkipNext = { viewModel.skipNext() },

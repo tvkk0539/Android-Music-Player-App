@@ -21,6 +21,8 @@ import com.example.data.local.DownloadEntity
 import com.example.data.local.DownloadStatus
 import com.example.data.local.TrackEntity
 import com.example.data.repo.PureBitRepository
+import com.example.source.opensubsonic.OpenSubsonicAuthSigner
+import com.example.source.opensubsonic.OpenSubsonicDownloadResolver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -111,11 +113,16 @@ class DownloadManagerController(
             ?.sumOf { it.length() } ?: 0L
     }
 
-    fun targetFileForTrack(track: TrackEntity): File {
-        val ext = track.relativePath.substringAfterLast('.', "").lowercase()
-            .takeIf { it.length in 2..5 && it.all { ch -> ch.isLetterOrDigit() } }
-            ?: track.codec.lowercase().takeIf { it in setOf("flac", "wav", "alac", "mp3", "opus", "m4a", "ogg") }
-            ?: "audio"
+    fun targetFileForTrack(
+        track: TrackEntity,
+        contentTypeHeader: String? = null,
+        contentDispositionHeader: String? = null
+    ): File {
+        val ext = OpenSubsonicDownloadResolver.resolveSafeFileExtension(
+            track = track,
+            contentTypeHeader = contentTypeHeader,
+            contentDispositionHeader = contentDispositionHeader
+        )
         return File(offlineAudioDir, "${track.id}.$ext")
     }
 
@@ -194,11 +201,12 @@ class OfflineDownloadService : Service() {
     private suspend fun downloadTrackAtomically(app: PureBitApplication, trackId: String) {
         val repo = app.repository
         val track = repo.getTrackWithDownload(trackId)?.track ?: return
-        val targetFile = app.downloadManagerController.targetFileForTrack(track)
+        var targetFile = app.downloadManagerController.targetFileForTrack(track)
         val partFile = File("${targetFile.absolutePath}.part")
 
         var existingBytes = if (partFile.exists()) partFile.length() else 0L
         var totalBytes = track.fileSizeBytes
+        val candidates = OpenSubsonicDownloadResolver.resolveDownloadCandidates(track)
 
         try {
             repo.updateDownloadProgress(
@@ -209,54 +217,99 @@ class OfflineDownloadService : Service() {
             )
             updateNotification("Downloading ${track.title}", 0, totalBytes <= 0L)
 
-            val requestBuilder = Request.Builder().url(track.streamUri)
-            if (existingBytes > 0L) {
-                requestBuilder.header("Range", "bytes=$existingBytes-")
-            }
+            var downloadSucceeded = false
+            var lastFailure: Exception? = null
 
-            app.okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
-                if (!response.isSuccessful && response.code != 206) {
-                    throw IllegalStateException("Server responded HTTP ${response.code}")
-                }
-                val isResumed = response.code == 206
-                if (!isResumed) {
+            for ((attemptIdx, candidateUrl) in candidates.withIndex()) {
+                val isFallbackAttempt = attemptIdx > 0
+                if (isFallbackAttempt && existingBytes > 0L) {
                     existingBytes = 0L
-                }
-                val body = response.body ?: throw IllegalStateException("Empty audio response body")
-                val contentLength = body.contentLength()
-                if (contentLength > 0L) {
-                    totalBytes = if (isResumed) existingBytes + contentLength else contentLength
+                    runCatching { partFile.delete() }
                 }
 
-                FileOutputStream(partFile, isResumed).use { output ->
-                    body.byteStream().use { input ->
-                        val buffer = ByteArray(32 * 1024)
-                        var downloaded = existingBytes
-                        var lastEmitTime = 0L
+                val requestBuilder = Request.Builder().url(candidateUrl)
+                if (existingBytes > 0L) {
+                    requestBuilder.header("Range", "bytes=$existingBytes-")
+                }
 
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
+                try {
+                    app.okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
+                        val contentType = response.header("Content-Type")
+                        val contentDisposition = response.header("Content-Disposition")
+                        if (!response.isSuccessful && response.code != 206) {
+                            throw IllegalStateException("Server responded HTTP ${response.code}")
+                        }
+                        if (OpenSubsonicDownloadResolver.isSubsonicErrorContentType(contentType)) {
+                            throw IllegalStateException("Server rejected raw download endpoint ($contentType)")
+                        }
 
-                            val now = System.currentTimeMillis()
-                            if (now - lastEmitTime >= 350L) {
-                                lastEmitTime = now
-                                repo.updateDownloadProgress(
-                                    trackId = trackId,
-                                    status = DownloadStatus.DOWNLOADING,
-                                    bytesDownloaded = downloaded,
-                                    totalBytes = totalBytes
-                                )
-                                val pct = if (totalBytes > 0L) ((downloaded * 100) / totalBytes).toInt() else 0
-                                updateNotification("Downloading ${track.title}", pct, totalBytes <= 0L)
+                        // Refine target extension if track originally lacked a specific extension
+                        if (targetFile.extension.equals("audio", ignoreCase = true)) {
+                            targetFile = app.downloadManagerController.targetFileForTrack(
+                                track = track,
+                                contentTypeHeader = contentType,
+                                contentDispositionHeader = contentDisposition
+                            )
+                        }
+
+                        val isResumed = response.code == 206
+                        if (!isResumed) {
+                            existingBytes = 0L
+                        }
+                        val body = response.body ?: throw IllegalStateException("Empty audio response body")
+                        val contentLength = body.contentLength()
+                        if (contentLength > 0L) {
+                            totalBytes = if (isResumed) existingBytes + contentLength else contentLength
+                        }
+
+                        FileOutputStream(partFile, isResumed).use { output ->
+                            body.byteStream().use { input ->
+                                val buffer = ByteArray(32 * 1024)
+                                var downloaded = existingBytes
+                                var lastEmitTime = 0L
+
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read == -1) break
+                                    output.write(buffer, 0, read)
+                                    downloaded += read
+
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastEmitTime >= 350L) {
+                                        lastEmitTime = now
+                                        repo.updateDownloadProgress(
+                                            trackId = trackId,
+                                            status = DownloadStatus.DOWNLOADING,
+                                            bytesDownloaded = downloaded,
+                                            totalBytes = totalBytes
+                                        )
+                                        val pct = if (totalBytes > 0L) ((downloaded * 100) / totalBytes).toInt() else 0
+                                        updateNotification("Downloading ${track.title}", pct, totalBytes <= 0L)
+                                    }
+                                }
+                                output.flush()
+                                existingBytes = downloaded
                             }
                         }
-                        output.flush()
-                        existingBytes = downloaded
+                    }
+                    downloadSucceeded = true
+                    break
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    lastFailure = e
+                    val hasMoreCandidates = attemptIdx < candidates.lastIndex
+                    if (hasMoreCandidates) {
+                        Log.w(
+                            "OfflineDownloadService",
+                            "Primary download endpoint unavailable for ${track.title}, falling back to raw stream: ${OpenSubsonicAuthSigner.redactUrl(e.message.orEmpty())}"
+                        )
                     }
                 }
+            }
+
+            if (!downloadSucceeded) {
+                throw lastFailure ?: IllegalStateException("Network transfer interrupted")
             }
 
             if (targetFile.exists()) targetFile.delete()
@@ -296,13 +349,14 @@ class OfflineDownloadService : Service() {
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            Log.e("OfflineDownloadService", "Download failed for ${track.title}", e)
+            val safeError = OpenSubsonicAuthSigner.redactUrl(e.localizedMessage ?: "Network transfer interrupted")
+            Log.e("OfflineDownloadService", "Download failed for ${track.title}: $safeError")
             repo.updateDownloadProgress(
                 trackId = trackId,
                 status = DownloadStatus.FAILED,
                 bytesDownloaded = existingBytes,
                 totalBytes = totalBytes,
-                errorMessage = e.localizedMessage ?: "Network transfer interrupted"
+                errorMessage = safeError
             )
         }
     }

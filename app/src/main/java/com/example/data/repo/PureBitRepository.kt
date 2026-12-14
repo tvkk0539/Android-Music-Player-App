@@ -102,18 +102,52 @@ class PureBitRepository(
             download?.localFilePath?.let { path -> runCatching { File(path).delete() } }
         }
         preferences.removeAuthHeaderForBaseUrl(source.rootUri)
+        if (source.type == com.example.data.local.SourceType.OPENSUBSONIC) {
+            preferences.removeOpenSubsonicCredentials(source.rootUri)
+        }
         sourceDao.deleteSource(source.id)
     }
 
-    suspend fun upsertTracks(tracks: List<TrackEntity>) = trackDao.upsertTracks(tracks)
+    suspend fun getTracksBySource(sourceId: String): List<TrackEntity> =
+        trackDao.getTracksBySource(sourceId)
+
+    suspend fun upsertTracks(tracks: List<TrackEntity>) {
+        if (tracks.isEmpty()) return
+        tracks.chunked(500).forEach { batch ->
+            trackDao.upsertTracks(batch)
+        }
+    }
 
     suspend fun upsertTrack(track: TrackEntity) = trackDao.upsertTrack(track)
 
     suspend fun pruneMissingSourceTracks(sourceId: String, keepIds: List<String>) {
         if (keepIds.isEmpty()) {
+            val staleTracks = trackDao.getTracksBySource(sourceId)
+            staleTracks.forEach { track ->
+                downloadDao.getDownload(track.id)?.localFilePath?.let { path ->
+                    runCatching { File(path).delete() }
+                }
+            }
             trackDao.deleteTracksForSource(sourceId)
-        } else {
+            return
+        }
+        // Guard against SQLite's 999 bind parameter limit on large catalogs
+        val keepSet = keepIds.toHashSet()
+        val existingTracks = trackDao.getTracksBySource(sourceId)
+        val removedTracks = existingTracks.filter { it.id !in keepSet }
+        if (removedTracks.isEmpty()) return
+
+        removedTracks.forEach { track ->
+            downloadDao.getDownload(track.id)?.localFilePath?.let { path ->
+                runCatching { File(path).delete() }
+            }
+        }
+        if (keepIds.size <= 900) {
             trackDao.pruneMissingSourceTracks(sourceId, keepIds)
+        } else {
+            removedTracks.forEach { stale ->
+                trackDao.deleteTrack(stale.id)
+            }
         }
     }
 

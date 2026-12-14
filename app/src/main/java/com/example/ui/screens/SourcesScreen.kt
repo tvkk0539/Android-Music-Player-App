@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Link
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -53,13 +55,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.MediaSourceEntity
 import com.example.data.local.SourceType
 import com.example.source.ScanProgress
+import com.example.source.opensubsonic.OpenSubsonicAuthSigner
 import com.example.ui.PureBitViewModel
 import com.example.ui.WebDavBrowserState
 import com.example.ui.components.formatFileSize
@@ -77,6 +82,7 @@ fun SourcesScreen(
     bottomContentPadding: Dp
 ) {
     val ext = LocalPureBitColors.current
+    var showOpenSubsonicDialog by remember { mutableStateOf(false) }
     var showWebDavDialog by remember { mutableStateOf(false) }
     var showDirectUrlDialog by remember { mutableStateOf(false) }
 
@@ -99,7 +105,7 @@ fun SourcesScreen(
         ) {
             item {
                 Text(
-                    text = "Combine on-device lossless folders with raw FLAC/WAV streams from your own WebDAV server or HTTPS links.",
+                    text = stringResource(R.string.sources_intro_subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -144,6 +150,14 @@ fun SourcesScreen(
                     subtitle = "Pick a device or SD card folder via Android Storage Access Framework (FLAC, WAV, ALAC, AIFF).",
                     testTag = "add_local_folder_btn",
                     onClick = onPickLocalFolder
+                )
+                AddSourceActionCard(
+                    icon = Icons.Outlined.Dns,
+                    badge = stringResource(R.string.opensubsonic_card_badge),
+                    title = stringResource(R.string.opensubsonic_card_title),
+                    subtitle = stringResource(R.string.opensubsonic_card_subtitle),
+                    testTag = "add_opensubsonic_btn",
+                    onClick = { showOpenSubsonicDialog = true }
                 )
                 AddSourceActionCard(
                     icon = Icons.Outlined.CloudUpload,
@@ -200,6 +214,13 @@ fun SourcesScreen(
             }
         }
         }
+    }
+
+    if (showOpenSubsonicDialog) {
+        AddOpenSubsonicDialog(
+            viewModel = viewModel,
+            onDismiss = { showOpenSubsonicDialog = false }
+        )
     }
 
     if (showWebDavDialog) {
@@ -395,8 +416,16 @@ private fun ConfiguredSourceCard(
     val ext = LocalPureBitColors.current
     val (icon, label) = when (source.type) {
         SourceType.LOCAL_FOLDER -> Icons.Filled.FolderOpen to "LOCAL FOLDER"
+        SourceType.OPENSUBSONIC -> Icons.Filled.Dns to stringResource(R.string.opensubsonic_source_eyebrow)
         SourceType.WEBDAV -> Icons.Filled.Cloud to "WEBDAV CLOUD"
         else -> Icons.Filled.Link to "DIRECT HTTPS"
+    }
+    val displayRootUri = remember(source.rootUri, source.type) {
+        if (source.type == SourceType.OPENSUBSONIC) {
+            OpenSubsonicAuthSigner.redactUrl(source.rootUri)
+        } else {
+            source.rootUri
+        }
     }
 
     Surface(
@@ -412,12 +441,30 @@ private fun ConfiguredSourceCard(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (source.type == SourceType.WEBDAV) ext.hiResGold else MaterialTheme.colorScheme.primary,
+                    tint = if (source.type == SourceType.WEBDAV || source.type == SourceType.OPENSUBSONIC) {
+                        ext.hiResGold
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
                     modifier = Modifier.size(22.dp)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text = label, style = MonoSpecStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = if (source.type == SourceType.OPENSUBSONIC && !source.username.isNullOrBlank()) {
+                            "$label · ${source.username}"
+                        } else {
+                            label
+                        },
+                        style = MonoSpecStyle,
+                        color = if (source.type == SourceType.OPENSUBSONIC) {
+                            ext.hiResGold
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Text(
                         text = source.name,
                         style = MaterialTheme.typography.titleMedium,
@@ -441,7 +488,7 @@ private fun ConfiguredSourceCard(
 
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = source.rootUri,
+                text = displayRootUri,
                 style = MonoSpecStyle,
                 color = ext.mutedText,
                 maxLines = 1,
@@ -456,7 +503,9 @@ private fun ConfiguredSourceCard(
                 OutlinedButton(
                     onClick = onRescan,
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("source_sync_${source.id}")
                 ) {
                     Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -466,15 +515,20 @@ private fun ConfiguredSourceCard(
                     OutlinedButton(
                         onClick = onBrowseWebDav,
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("source_browse_${source.id}")
                     ) {
                         Text("Browse", style = MaterialTheme.typography.labelLarge)
                     }
                 }
-                IconButton(onClick = onDelete) {
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.testTag("source_delete_${source.id}")
+                ) {
                     Icon(
                         imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = "Remove source",
+                        contentDescription = stringResource(R.string.cd_remove_source),
                         tint = MaterialTheme.colorScheme.error
                     )
                 }
