@@ -38,10 +38,12 @@ class ExternalAudioResolver(
     private val repository: PureBitRepository
 ) {
 
-    // Use filesDir (matching LocalFolderScanner's artwork_cache) so OEM/OS cache trimmers
-    // never evict active external cover art mid-session while bounded pruning keeps disk tiny.
-    private val externalArtworkDir: File by lazy {
-        File(context.filesDir, "external_artwork").apply { mkdirs() }
+    // Use durable filesDir (matching LocalFolderScanner's artwork_cache) and always verify
+    // the directory exists before writing so OS/OEM storage cleanups can never cause ENOENT.
+    private fun ensureExternalArtworkDir(): File {
+        return File(context.filesDir, "external_artwork").apply {
+            if (!exists()) mkdirs()
+        }
     }
 
     suspend fun resolveExternalUri(uri: Uri): Result<TrackWithDownload> = withContext(Dispatchers.IO) {
@@ -127,12 +129,14 @@ class ExternalAudioResolver(
                 runCatching { retriever.release() }
             }
 
-            // Helper to extract and atomically persist cover art into durable filesDir storage
-            fun resolveOrExtractExternalArtwork(): String? {
+            // Helper to extract and atomically persist cover art into durable filesDir storage.
+            // Fully fault-isolated so an artwork I/O issue can never abort audio playback.
+            fun resolveOrExtractExternalArtwork(): String? = runCatching {
+                val artDir = ensureExternalArtworkDir()
                 val artHash = sha256("$uriString|$title|$album").take(20)
-                val cachedArtFile = File(externalArtworkDir, "ext_art_$artHash.jpg")
+                val cachedArtFile = File(artDir, "ext_art_$artHash.jpg")
                 if (cachedArtFile.exists() && cachedArtFile.length() > 0L) {
-                    return cachedArtFile.absolutePath
+                    return@runCatching cachedArtFile.absolutePath
                 }
                 val artBytes = runCatching {
                     openInputStream(uri)?.use { stream ->
@@ -141,8 +145,9 @@ class ExternalAudioResolver(
                 }.getOrNull()?.takeIf { it.isNotEmpty() }
                     ?: retrieverFallbackArt?.takeIf { it.isNotEmpty() }
                 if (artBytes != null && artBytes.isNotEmpty()) {
-                    pruneExternalArtworkCacheIfNeeded()
-                    val tempFile = File(externalArtworkDir, "ext_art_$artHash.tmp")
+                    pruneExternalArtworkCacheIfNeeded(artDir)
+                    if (!artDir.exists()) artDir.mkdirs()
+                    val tempFile = File(artDir, "ext_art_$artHash.tmp")
                     runCatching {
                         tempFile.writeBytes(artBytes)
                         if (tempFile.length() > 0L) {
@@ -152,15 +157,18 @@ class ExternalAudioResolver(
                                 tempFile.delete()
                             }
                         }
-                    }.onFailure {
+                    }.onFailure { err ->
+                        Log.w("ExternalAudioResolver", "Failed writing external artwork: ${err.message}")
                         runCatching { tempFile.delete() }
                     }
                     if (cachedArtFile.exists() && cachedArtFile.length() > 0L) {
-                        return cachedArtFile.absolutePath
+                        return@runCatching cachedArtFile.absolutePath
                     }
                 }
-                return null
-            }
+                null
+            }.onFailure { err ->
+                Log.w("ExternalAudioResolver", "Artwork resolution skipped: ${err.message}")
+            }.getOrNull()
 
             // 3. Check if this file matches an existing track in the user's scanned library by signature + duration
             val incomingSig = TrackMetadataNormalizer.computeSignatureHash(title, artist, album)
@@ -289,8 +297,8 @@ class ExternalAudioResolver(
         return resolvedName to sizeBytes
     }
 
-    private fun pruneExternalArtworkCacheIfNeeded() {
-        val files = externalArtworkDir.listFiles() ?: return
+    private fun pruneExternalArtworkCacheIfNeeded(artDir: File) {
+        val files = artDir.listFiles() ?: return
         if (files.size <= MAX_CACHED_EXTERNAL_COVERS) return
         files.sortedBy { it.lastModified() }
             .take(files.size - MAX_CACHED_EXTERNAL_COVERS + 4)

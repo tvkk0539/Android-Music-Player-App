@@ -208,8 +208,15 @@ class LocalFolderScanner(
                     }
                 }.getOrNull()
                 if (artBytes != null && artBytes.isNotEmpty()) {
-                    artFile.writeBytes(artBytes)
-                    artworkPath = artFile.absolutePath
+                    runCatching {
+                        artFile.parentFile?.let { dir -> if (!dir.exists()) dir.mkdirs() }
+                        artFile.writeBytes(artBytes)
+                    }
+                    artworkPath = if (artFile.exists() && artFile.length() > 0L) {
+                        artFile.absolutePath
+                    } else {
+                        fallbackFolderCoverPath
+                    }
                 } else {
                     artworkPath = fallbackFolderCoverPath
                 }
