@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.BuildConfig
 import java.io.File
@@ -23,7 +24,7 @@ import java.util.UUID
         VaultPlaylistTrackCrossRef::class,
         VaultMetaEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class PureBitVaultDatabase : RoomDatabase() {
@@ -33,7 +34,22 @@ abstract class PureBitVaultDatabase : RoomDatabase() {
 
     companion object {
         const val DB_NAME = "purebit_vault.db"
-        const val SCHEMA_TAG = "purebit_vault_v1"
+        const val SCHEMA_TAG = "purebit_vault_v2"
+
+        /**
+         * Non-destructive upgrade from v1 → v2.
+         * Preserves 100% of curated Vault tracks, playlists, favorites, and restored v1 backup
+         * files while adding the portable `composer` metadata column.
+         */
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `vault_tracks` ADD COLUMN `composer` TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "INSERT OR REPLACE INTO `vault_meta` (`key`, `value`) VALUES ('schema_tag', ?)",
+                    arrayOf(SCHEMA_TAG)
+                )
+            }
+        }
 
         @Volatile
         private var INSTANCE: PureBitVaultDatabase? = null
@@ -68,6 +84,7 @@ abstract class PureBitVaultDatabase : RoomDatabase() {
                 PureBitVaultDatabase::class.java,
                 DB_NAME
             )
+                .addMigrations(MIGRATION_1_2)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)

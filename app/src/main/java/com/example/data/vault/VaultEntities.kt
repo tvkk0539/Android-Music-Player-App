@@ -32,6 +32,7 @@ data class VaultTrackEntity(
     @ColumnInfo(name = "artist") val artist: String,
     @ColumnInfo(name = "album") val album: String,
     @ColumnInfo(name = "album_artist") val albumArtist: String = "",
+    @ColumnInfo(name = "composer") val composer: String = "",
     @ColumnInfo(name = "track_number") val trackNumber: Int = 0,
     @ColumnInfo(name = "disc_number") val discNumber: Int = 1,
     @ColumnInfo(name = "year") val year: Int = 0,

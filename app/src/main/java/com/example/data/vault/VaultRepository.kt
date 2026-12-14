@@ -315,10 +315,12 @@ class VaultRepository(context: Context) {
         if (existing != null) {
             // Enrich any missing technical specs without losing curated timestamp or favorite state
             val enriched = existing.copy(
-                albumArtist = existing.albumArtist.ifBlank { source.albumArtist },
+                albumArtist = existing.albumArtist.ifBlank { source.albumArtist.trim() },
+                composer = existing.composer.ifBlank { source.composer.trim() },
                 trackNumber = if (existing.trackNumber > 0) existing.trackNumber else source.trackNumber,
+                discNumber = if (existing.discNumber > 1) existing.discNumber else source.discNumber,
                 year = if (existing.year > 0) existing.year else source.year,
-                genre = existing.genre.ifBlank { source.genre },
+                genre = existing.genre.ifBlank { source.genre.trim() },
                 durationMs = if (existing.durationMs > 0L) existing.durationMs else source.durationMs,
                 codec = if (existing.codec == "AUDIO" && source.codec != "AUDIO") source.codec else existing.codec,
                 sampleRateHz = maxOf(existing.sampleRateHz, source.sampleRateHz),
@@ -347,6 +349,7 @@ class VaultRepository(context: Context) {
             artist = source.artist.trim(),
             album = source.album.trim(),
             albumArtist = source.albumArtist.trim(),
+            composer = source.composer.trim(),
             trackNumber = source.trackNumber,
             discNumber = source.discNumber,
             year = source.year,
