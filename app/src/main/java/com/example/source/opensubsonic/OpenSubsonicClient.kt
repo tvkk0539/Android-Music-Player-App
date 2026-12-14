@@ -1,11 +1,17 @@
 package com.example.source.opensubsonic
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Universal, server-agnostic OpenSubsonic & Subsonic 1.16.1 REST client.
@@ -235,7 +241,7 @@ class OpenSubsonicClient(
         title = title
     )
 
-    private fun fetchViaAlbumList2(
+    private suspend fun fetchViaAlbumList2(
         credentials: OpenSubsonicCredentials,
         onProgress: (scannedAlbums: Int, scannedSongs: Int, currentLabel: String) -> Unit
     ): List<OpenSubsonicSong> {
@@ -271,18 +277,41 @@ class OpenSubsonicClient(
             pages++
         }
 
+        if (albums.isEmpty()) return emptyList()
+
+        val semaphore = Semaphore(permits = ALBUM_FETCH_CONCURRENCY)
+        val completedAlbums = AtomicInteger(0)
+        val discoveredSongs = AtomicInteger(0)
+        val progressLock = Any()
+
+        // Bounded concurrency (max 4 in-flight /rest/getAlbum calls) on Dispatchers.IO.
+        // awaitAll() preserves exact album index order regardless of network completion order.
+        val perAlbumSongs: List<List<OpenSubsonicSong>> = coroutineScope {
+            albums.map { album ->
+                async(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        val albumBody = executeJsonGet(
+                            credentials = credentials,
+                            endpoint = "getAlbum",
+                            params = mapOf("id" to album.id)
+                        )
+                        val songs = OpenSubsonicJsonParser.parseAlbumSongs(albumBody)
+                        synchronized(progressLock) {
+                            val done = completedAlbums.incrementAndGet()
+                            val totalSongs = discoveredSongs.addAndGet(songs.size)
+                            onProgress(done, totalSongs, album.name)
+                        }
+                        songs
+                    }
+                }
+            }.awaitAll()
+        }
+
         val allSongs = LinkedHashMap<String, OpenSubsonicSong>()
-        albums.forEachIndexed { index, album ->
-            val albumBody = executeJsonGet(
-                credentials = credentials,
-                endpoint = "getAlbum",
-                params = mapOf("id" to album.id)
-            )
-            val songs = OpenSubsonicJsonParser.parseAlbumSongs(albumBody)
+        perAlbumSongs.forEach { songs ->
             songs.forEach { song ->
                 allSongs[song.id] = song
             }
-            onProgress(index + 1, allSongs.size, album.name)
         }
         return allSongs.values.toList()
     }
@@ -388,6 +417,7 @@ class OpenSubsonicClient(
     }
 
     companion object {
+        internal const val ALBUM_FETCH_CONCURRENCY = 4
         private const val ALBUM_PAGE_SIZE = 500
         private const val MAX_ALBUM_PAGES = 100
         private const val MAX_DIRECTORY_VISITS = 4_000
