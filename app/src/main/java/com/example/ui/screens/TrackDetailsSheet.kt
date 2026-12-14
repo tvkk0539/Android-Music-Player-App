@@ -364,36 +364,58 @@ fun TrackDetailsBottomSheet(
                             HorizontalDivider(color = ext.hairlineBorder)
                             MetadataFieldRow(label = "LABEL / PUBLISHER", value = effectiveLabel)
                         }
+                    }
+                }
+            }
 
-                        val catalogParts = buildList {
-                            if (effectiveReleaseDate.isNotBlank()) {
-                                val labelPrefix = if (effectiveReleaseDate.length > 4) "Released " else "Year "
-                                add("$labelPrefix$effectiveReleaseDate")
-                            }
-                            if (effectiveTrackNumber > 0) {
-                                val trackText = if (effectiveTrackTotal > 0) {
-                                    "Track $effectiveTrackNumber of $effectiveTrackTotal"
-                                } else {
-                                    "Track $effectiveTrackNumber"
+            // Section 2: Dedicated Release & Catalog Grid (Year/Date, Duration, Track #, Disc #)
+            val catalogTiles = buildList<Pair<String, String>> {
+                if (effectiveReleaseDate.isNotBlank()) {
+                    val releaseLabel = if (effectiveReleaseDate.length > 4) "RELEASED" else "YEAR"
+                    add(releaseLabel to effectiveReleaseDate)
+                }
+                if (effectiveDurationMs > 0L) {
+                    add("DURATION" to formatDuration(effectiveDurationMs))
+                }
+                if (effectiveTrackNumber > 0) {
+                    val trackValue = if (effectiveTrackTotal > 0) {
+                        "$effectiveTrackNumber of $effectiveTrackTotal"
+                    } else {
+                        "$effectiveTrackNumber"
+                    }
+                    add("TRACK" to trackValue)
+                }
+                if (effectiveDiscNumber > 0) {
+                    val discValue = if (effectiveDiscTotal > 0) {
+                        "$effectiveDiscNumber of $effectiveDiscTotal"
+                    } else {
+                        "$effectiveDiscNumber"
+                    }
+                    add("DISC" to discValue)
+                }
+            }
+
+            if (catalogTiles.isNotEmpty()) {
+                DetailsSectionHeader(title = stringResource(R.string.track_details_catalog_section))
+                SelectionContainer {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.testTag("track_details_catalog_grid")
+                    ) {
+                        catalogTiles.chunked(2).forEach { rowTiles ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowTiles.forEach { (label, value) ->
+                                    SpecMetricTile(
+                                        label = label,
+                                        value = value,
+                                        accent = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
-                                add(trackText)
                             }
-                            if (effectiveDiscNumber > 0) {
-                                val discText = if (effectiveDiscTotal > 0) {
-                                    "Disc $effectiveDiscNumber of $effectiveDiscTotal"
-                                } else {
-                                    "Disc $effectiveDiscNumber"
-                                }
-                                add(discText)
-                            }
-                            if (effectiveDurationMs > 0L) add(formatDuration(effectiveDurationMs))
-                        }
-                        if (catalogParts.isNotEmpty()) {
-                            HorizontalDivider(color = ext.hairlineBorder)
-                            MetadataFieldRow(
-                                label = "RELEASE, DISC & LENGTH",
-                                value = catalogParts.joinToString("  ·  ")
-                            )
                         }
                     }
                 }
