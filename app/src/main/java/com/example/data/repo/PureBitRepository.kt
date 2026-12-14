@@ -1,5 +1,6 @@
 package com.example.data.repo
 
+import androidx.room.withTransaction
 import com.example.data.local.AlbumSummary
 import com.example.data.local.ArtistSummary
 import com.example.data.local.DownloadEntity
@@ -93,6 +94,31 @@ class PureBitRepository(
 
     suspend fun updateSourceScanStats(sourceId: String, timestamp: Long, trackCount: Int) =
         sourceDao.updateScanStats(sourceId, timestamp, trackCount)
+
+    /**
+     * Atomically updates an OpenSubsonic source's `root_uri` and rewrites `stream_uri` +
+     * `artwork_path` for its existing tracks in a single Room transaction.
+     * Preserves `sourceId`, all `TrackEntity.id`s, `DownloadEntity` records, playlists,
+     * playback queue items, and Lifetime Vault links with zero CASCADE deletes.
+     */
+    suspend fun updateOpenSubsonicServerUrlAtomically(
+        sourceId: String,
+        newRootUri: String,
+        rewrittenTrackUris: List<Triple<String, String, String?>>,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        database.withTransaction {
+            sourceDao.updateRootUri(sourceId, newRootUri)
+            rewrittenTrackUris.forEach { (trackId, newStreamUri, newArtworkPath) ->
+                trackDao.updateTrackUris(
+                    trackId = trackId,
+                    streamUri = newStreamUri,
+                    artworkPath = newArtworkPath,
+                    modifiedAt = nowMs
+                )
+            }
+        }
+    }
 
     suspend fun deleteSource(source: MediaSourceEntity) {
         // Delete any downloaded files belonging to tracks in this source first

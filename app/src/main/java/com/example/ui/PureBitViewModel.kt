@@ -51,6 +51,7 @@ import com.example.source.opensubsonic.OpenSubsonicAuthSigner
 import com.example.source.opensubsonic.OpenSubsonicPlaylistSummary
 import com.example.source.opensubsonic.OpenSubsonicServerInfo
 import com.example.source.opensubsonic.OpenSubsonicServerInspection
+import com.example.source.opensubsonic.OpenSubsonicUrlUpdateResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -618,7 +619,8 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
         baseUrl: String,
         username: String,
         secret: String,
-        authMode: OpenSubsonicAuthMode
+        authMode: OpenSubsonicAuthMode,
+        discoveryUrl: String = ""
     ) {
         viewModelScope.launch {
             _snackbarEvents.tryEmit("Connecting and syncing OpenSubsonic catalog...")
@@ -627,7 +629,8 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
                 baseUrl = baseUrl,
                 username = username,
                 secret = secret,
-                authMode = authMode
+                authMode = authMode,
+                discoveryUrl = discoveryUrl
             ) { progress ->
                 _scanProgress.value = progress
             }
@@ -644,6 +647,59 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
                 val safeMsg = OpenSubsonicAuthSigner.redactUrl(err.localizedMessage ?: "Check server URL & credentials")
                 _snackbarEvents.tryEmit("OpenSubsonic sync failed: $safeMsg")
             }
+        }
+    }
+
+    fun resolveOpenSubsonicDiscoveryUrl(
+        discoveryUrl: String,
+        onResult: (Result<String>) -> Unit
+    ) {
+        viewModelScope.launch {
+            onResult(openSubsonicSyncEngine.resolveDiscoveryUrl(discoveryUrl))
+        }
+    }
+
+    fun loadOpenSubsonicDiscoveryUrl(
+        source: MediaSourceEntity,
+        onResult: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            onResult(openSubsonicSyncEngine.getSavedDiscoveryUrl(source))
+        }
+    }
+
+    fun updateOpenSubsonicServerUrl(
+        source: MediaSourceEntity,
+        newBaseUrl: String,
+        discoveryUrl: String,
+        onResult: (Result<OpenSubsonicUrlUpdateResult>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = openSubsonicSyncEngine.updateServerUrl(
+                source = source,
+                newBaseUrl = newBaseUrl,
+                discoveryUrl = discoveryUrl
+            )
+            res.onSuccess { updateResult ->
+                val currentInspector = _openSubsonicInspector.value
+                if (currentInspector.isOpen && currentInspector.source?.id == source.id) {
+                    _openSubsonicInspector.update {
+                        it.copy(
+                            source = updateResult.updatedSource,
+                            isLoading = true,
+                            errorMessage = null
+                        )
+                    }
+                    loadOpenSubsonicInspection(updateResult.updatedSource)
+                }
+                val trackNote = if (updateResult.rewrittenTrackCount > 0) {
+                    " · ${updateResult.rewrittenTrackCount} tracks & offline downloads preserved"
+                } else {
+                    " · offline downloads & playlists preserved"
+                }
+                _snackbarEvents.tryEmit("Updated '${updateResult.updatedSource.name}' URL$trackNote")
+            }
+            onResult(res)
         }
     }
 

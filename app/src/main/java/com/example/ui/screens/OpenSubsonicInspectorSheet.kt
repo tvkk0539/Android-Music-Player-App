@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,6 +63,7 @@ fun OpenSubsonicInspectorSheet(
     onDismiss: () -> Unit,
     onRefresh: () -> Unit,
     onRescanCatalog: () -> Unit,
+    onUpdateServerUrl: () -> Unit,
     onImportPlaylist: (OpenSubsonicPlaylistSummary) -> Unit
 ) {
     val source = state.source ?: return
@@ -221,14 +223,36 @@ fun OpenSubsonicInspectorSheet(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
-                                OutlinedButton(
-                                    onClick = onRefresh,
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("inspector_retry_btn")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(stringResource(R.string.opensubsonic_inspector_retry))
+                                    OutlinedButton(
+                                        onClick = onRefresh,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("inspector_retry_btn")
+                                    ) {
+                                        Text(stringResource(R.string.opensubsonic_inspector_retry))
+                                    }
+                                    OutlinedButton(
+                                        onClick = onUpdateServerUrl,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("inspector_error_update_url_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Link,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(stringResource(R.string.opensubsonic_update_url_action))
+                                    }
                                 }
                             }
                         }
@@ -244,28 +268,56 @@ fun OpenSubsonicInspectorSheet(
                     }
                 }
 
-                // Footer Rescan Action
-                OutlinedButton(
-                    onClick = {
-                        onRescanCatalog()
-                        onDismiss()
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("inspector_rescan_btn")
+                // Footer Actions: Update Server URL + Rescan Full Catalog
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.opensubsonic_inspector_rescan_catalog),
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                    OutlinedButton(
+                        onClick = onUpdateServerUrl,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("inspector_update_url_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Link,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.opensubsonic_update_url_action),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onRescanCatalog()
+                            onDismiss()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("inspector_rescan_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.opensubsonic_inspector_rescan_catalog),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))

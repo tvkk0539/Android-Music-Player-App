@@ -58,6 +58,35 @@ object OpenSubsonicJsonParser {
         )
     }
 
+    /**
+     * Parses a Discovery JSON document (e.g. private GitHub Gist or status JSON) containing
+     * `{"web_url": "https://..."}` and returns the normalized OpenSubsonic server base URL.
+     */
+    fun parseDiscoveryWebUrl(rawJson: String): String {
+        val root = try {
+            JSONObject(rawJson)
+        } catch (e: Exception) {
+            throw OpenSubsonicException(
+                message = "Discovery URL did not return valid JSON.",
+                cause = e
+            )
+        }
+        val rawWebUrl = root.optString("web_url", "").trim()
+        if (rawWebUrl.isEmpty()) {
+            throw OpenSubsonicException(
+                message = "Discovery JSON is missing a non-empty 'web_url' field."
+            )
+        }
+        return try {
+            OpenSubsonicAuthSigner.normalizeBaseUrl(rawWebUrl)
+        } catch (e: IllegalArgumentException) {
+            throw OpenSubsonicException(
+                message = "Discovery JSON 'web_url' is invalid: ${e.localizedMessage ?: "unsupported URL"}",
+                cause = e
+            )
+        }
+    }
+
     fun parseExtensions(rawJson: String): List<OpenSubsonicExtension> {
         val resp = parseEnvelope(rawJson)
         val extObjects = optJsonObjects(resp, "openSubsonicExtensions")

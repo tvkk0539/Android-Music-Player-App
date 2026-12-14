@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 /**
  * Universal, server-agnostic OpenSubsonic & Subsonic 1.16.1 REST client.
@@ -39,6 +40,72 @@ class OpenSubsonicClient(
                 extensions = extensions
             )
         }
+
+    /**
+     * Resolves an optional private Discovery JSON URL (e.g. a GitHub Gist returning
+     * `{"web_url": "https://..."}`) via a plain unauthenticated GET with a strict 64 KB cap.
+     * Never attaches OpenSubsonic credentials or tokens to the discovery host.
+     */
+    suspend fun resolveDiscoveryWebUrl(discoveryUrl: String): String = withContext(Dispatchers.IO) {
+        val validatedUrl = try {
+            OpenSubsonicAuthSigner.validateDiscoveryUrl(discoveryUrl)
+        } catch (e: IllegalArgumentException) {
+            throw OpenSubsonicException(
+                message = e.localizedMessage ?: "Invalid Discovery JSON URL.",
+                cause = e
+            )
+        }
+
+        val discoveryClient = okHttpClient.newBuilder()
+            .callTimeout(10, TimeUnit.SECONDS)
+            .build()
+
+        val request = Request.Builder()
+            .url(validatedUrl)
+            .header("Accept", "application/json")
+            .header("Cache-Control", "no-cache")
+            .get()
+            .build()
+
+        val bodyText = try {
+            discoveryClient.newCall(request).execute().use { response ->
+                val body = response.body
+                if (!response.isSuccessful) {
+                    throw OpenSubsonicException(
+                        message = "Discovery URL returned HTTP ${response.code}."
+                    )
+                }
+                val contentLength = body?.contentLength() ?: -1L
+                if (contentLength > MAX_DISCOVERY_RESPONSE_BYTES) {
+                    throw OpenSubsonicException(
+                        message = "Discovery JSON response exceeded 64 KB safety limit."
+                    )
+                }
+                body?.source()?.let { source ->
+                    val limited = source.peek()
+                    if (limited.request(MAX_DISCOVERY_RESPONSE_BYTES.toLong() + 1L)) {
+                        throw OpenSubsonicException(
+                            message = "Discovery JSON response exceeded 64 KB safety limit."
+                        )
+                    }
+                    source.readUtf8()
+                }.orEmpty()
+            }
+        } catch (e: OpenSubsonicException) {
+            throw e
+        } catch (e: IOException) {
+            val safeError = OpenSubsonicAuthSigner.redactUrl(e.localizedMessage ?: "Network error")
+            throw OpenSubsonicException(
+                message = "Could not fetch Discovery JSON: $safeError",
+                cause = e
+            )
+        }
+
+        if (bodyText.isBlank()) {
+            throw OpenSubsonicException(message = "Discovery URL returned an empty response.")
+        }
+        OpenSubsonicJsonParser.parseDiscoveryWebUrl(bodyText)
+    }
 
     /**
      * Fetches the full audio catalog from an OpenSubsonic/Subsonic server.
@@ -326,5 +393,6 @@ class OpenSubsonicClient(
         private const val MAX_DIRECTORY_VISITS = 4_000
         private const val MAX_JSON_RESPONSE_BYTES = 16 * 1024 * 1024 // 16 MB safety cap for large album lists
         private const val MAX_LYRICS_RESPONSE_BYTES = 2 * 1024 * 1024 // 2 MB safety cap for lyrics payloads
+        private const val MAX_DISCOVERY_RESPONSE_BYTES = 64 * 1024 // 64 KB safety cap for Discovery JSON
     }
 }

@@ -264,6 +264,92 @@ object OpenSubsonicAuthSigner {
     }
 
     /**
+     * Validates an optional Discovery JSON URL (e.g. a private Gist or endpoint returning
+     * `{"web_url": "https://..."}`). Enforces `http://` or `https://` scheme and strips
+     * accidental embedded authority credentials while preserving exact path and query params.
+     */
+    fun validateDiscoveryUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        require(trimmed.isNotEmpty()) { "Discovery JSON URL cannot be empty" }
+
+        val candidate = if (trimmed.contains("://")) {
+            trimmed
+        } else {
+            val lower = trimmed.lowercase(Locale.US)
+            require(
+                !lower.startsWith("javascript:") &&
+                    !lower.startsWith("data:") &&
+                    !lower.startsWith("file:") &&
+                    !lower.startsWith("content:")
+            ) {
+                "Only http:// and https:// discovery URLs are supported"
+            }
+            "https://$trimmed"
+        }
+
+        val parsed = candidate.toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("Invalid Discovery JSON URL format")
+        require(parsed.scheme.equals("http", ignoreCase = true) || parsed.scheme.equals("https", ignoreCase = true)) {
+            "Only http:// and https:// discovery URLs are supported"
+        }
+        require(parsed.host.isNotBlank()) { "Discovery URL host cannot be empty" }
+
+        return parsed.newBuilder()
+            .username("")
+            .password("")
+            .fragment(null)
+            .build()
+            .toString()
+    }
+
+    /**
+     * Rewrites the scheme, host, port, and base-path prefix of an unsigned OpenSubsonic `/rest/...`
+     * URL (`streamUri` or `artworkPath`) from [oldBaseUrl] to [newBaseUrl], preserving the `/rest/`
+     * endpoint path and all non-sensitive query parameters (`id`, `format=raw`, `size`, `v`, `c`).
+     *
+     * URLs that do not belong to [oldBaseUrl]'s `/rest/` boundary (e.g. local `file://` or
+     * `content://` artwork paths) are returned untouched.
+     */
+    fun rewriteEndpointBaseUrl(
+        existingUrl: String,
+        oldBaseUrl: String,
+        newBaseUrl: String
+    ): String {
+        val existing = existingUrl.toHttpUrlOrNull() ?: return existingUrl
+        val oldNormalized = normalizeBaseUrl(oldBaseUrl)
+        val newNormalized = normalizeBaseUrl(newBaseUrl)
+        if (!matchesServerRestEndpoint(existing, oldNormalized)) {
+            return existingUrl
+        }
+
+        val oldParsed = oldNormalized.toHttpUrlOrNull() ?: return existingUrl
+        val newParsed = newNormalized.toHttpUrlOrNull() ?: return existingUrl
+
+        val oldBaseSegments = oldParsed.pathSegments.filter { it.isNotEmpty() }
+        val existingSegments = existing.pathSegments.filter { it.isNotEmpty() }
+        val restSuffixSegments = existingSegments.drop(oldBaseSegments.size)
+        val newBaseSegments = newParsed.pathSegments.filter { it.isNotEmpty() }
+
+        val builder = newParsed.newBuilder()
+            .username("")
+            .password("")
+            .query(null)
+            .fragment(null)
+            .encodedPath("/")
+
+        newBaseSegments.forEach { builder.addPathSegment(it) }
+        restSuffixSegments.forEach { builder.addPathSegment(it) }
+
+        for (i in 0 until existing.querySize) {
+            val name = existing.queryParameterName(i)
+            if (name.lowercase(Locale.US) !in SENSITIVE_QUERY_PARAMS) {
+                builder.addQueryParameter(name, existing.queryParameterValue(i))
+            }
+        }
+        return builder.build().toString()
+    }
+
+    /**
      * Extracts the `id` query parameter from an OpenSubsonic stream/download URL.
      */
     fun extractSongIdFromUrl(url: String): String? {

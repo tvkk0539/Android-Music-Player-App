@@ -18,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -74,6 +75,8 @@ fun AddOpenSubsonicDialog(
     val ext = LocalPureBitColors.current
     var name by remember { mutableStateOf("") }
     var baseUrl by remember { mutableStateOf("") }
+    var discoveryUrl by remember { mutableStateOf("") }
+    var isFetchingDiscovery by remember { mutableStateOf(false) }
     var authMode by remember { mutableStateOf(OpenSubsonicAuthMode.SALTED_TOKEN) }
     var username by remember { mutableStateOf("") }
     var secret by remember { mutableStateOf("") }
@@ -144,6 +147,68 @@ fun AddOpenSubsonicDialog(
                         .fillMaxWidth()
                         .testTag("opensubsonic_url_input")
                 )
+
+                OutlinedTextField(
+                    value = discoveryUrl,
+                    onValueChange = { discoveryUrl = it },
+                    label = { Text(stringResource(R.string.opensubsonic_label_discovery_url)) },
+                    placeholder = { Text(stringResource(R.string.opensubsonic_placeholder_discovery_url)) },
+                    supportingText = {
+                        Text(
+                            text = stringResource(R.string.opensubsonic_discovery_helper),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("opensubsonic_discovery_input")
+                )
+
+                AnimatedVisibility(visible = discoveryUrl.isNotBlank()) {
+                    OutlinedButton(
+                        enabled = !isFetchingDiscovery && probeState !is OpenSubsonicProbeUiState.Testing,
+                        onClick = {
+                            isFetchingDiscovery = true
+                            viewModel.resolveOpenSubsonicDiscoveryUrl(discoveryUrl) { res ->
+                                isFetchingDiscovery = false
+                                res.onSuccess { resolved ->
+                                    baseUrl = resolved
+                                    probeState = OpenSubsonicProbeUiState.Idle
+                                }.onFailure { err ->
+                                    probeState = OpenSubsonicProbeUiState.Failure(
+                                        OpenSubsonicAuthSigner.redactUrl(
+                                            err.localizedMessage ?: "Failed to resolve Discovery JSON."
+                                        )
+                                    )
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("opensubsonic_fetch_discovery_btn")
+                    ) {
+                        if (isFetchingDiscovery) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.opensubsonic_fetching_discovery))
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.CloudSync,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.opensubsonic_fetch_discovery_action))
+                        }
+                    }
+                }
 
                 // Auth Mode Selector
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -382,14 +447,15 @@ fun AddOpenSubsonicDialog(
         },
         confirmButton = {
             Button(
-                enabled = canSubmit && probeState !is OpenSubsonicProbeUiState.Testing,
+                enabled = canSubmit && !isFetchingDiscovery && probeState !is OpenSubsonicProbeUiState.Testing,
                 onClick = {
                     viewModel.saveAndSyncOpenSubsonic(
                         name = name,
                         baseUrl = baseUrl,
                         username = username,
                         secret = secret,
-                        authMode = authMode
+                        authMode = authMode,
+                        discoveryUrl = discoveryUrl
                     )
                     onDismiss()
                 },

@@ -120,15 +120,45 @@ class PureBitPreferences(private val context: Context) {
 
     suspend fun saveOpenSubsonicCredentials(credentials: OpenSubsonicCredentials) {
         val normalizedBase = OpenSubsonicAuthSigner.normalizeBaseUrl(credentials.baseUrl)
-        val normalizedCreds = credentials.copy(baseUrl = normalizedBase)
+        val normalizedCreds = credentials.copy(
+            baseUrl = normalizedBase,
+            discoveryUrl = credentials.discoveryUrl.trim()
+        )
         openSubsonicCredsCache[normalizedBase] = normalizedCreds
-        val encoded = JSONObject().apply {
-            put("u", normalizedCreds.username)
-            put("s", normalizedCreds.secret)
-            put("m", normalizedCreds.authMode.name)
-        }.toString()
+        val encoded = encodeOpenSubsonicCredentials(normalizedCreds)
         context.pureBitDataStore.edit { prefs ->
             prefs[stringPreferencesKey(OPENSUBSONIC_PREFIX + normalizedBase)] = encoded
+        }
+    }
+
+    /**
+     * Atomically migrates saved OpenSubsonic credentials from [oldBaseUrl] to [newCredentials.baseUrl].
+     * Inserts the new cache & DataStore entry BEFORE deleting the old key (when changed) so
+     * in-flight Coil artwork and Media3 audio requests never encounter an unauthenticated gap.
+     */
+    suspend fun migrateOpenSubsonicCredentials(
+        oldBaseUrl: String,
+        newCredentials: OpenSubsonicCredentials
+    ) {
+        val normalizedOld = runCatching { OpenSubsonicAuthSigner.normalizeBaseUrl(oldBaseUrl) }
+            .getOrElse { oldBaseUrl.trimEnd('/') }
+        val normalizedNew = OpenSubsonicAuthSigner.normalizeBaseUrl(newCredentials.baseUrl)
+        val normalizedCreds = newCredentials.copy(
+            baseUrl = normalizedNew,
+            discoveryUrl = newCredentials.discoveryUrl.trim()
+        )
+        val encoded = encodeOpenSubsonicCredentials(normalizedCreds)
+
+        // Populate new cache entry first (zero-gap guarantee)
+        openSubsonicCredsCache[normalizedNew] = normalizedCreds
+        context.pureBitDataStore.edit { prefs ->
+            prefs[stringPreferencesKey(OPENSUBSONIC_PREFIX + normalizedNew)] = encoded
+            if (!normalizedOld.equals(normalizedNew, ignoreCase = true)) {
+                prefs.remove(stringPreferencesKey(OPENSUBSONIC_PREFIX + normalizedOld))
+            }
+        }
+        if (!normalizedOld.equals(normalizedNew, ignoreCase = true)) {
+            openSubsonicCredsCache.remove(normalizedOld)
         }
     }
 
@@ -141,6 +171,20 @@ class PureBitPreferences(private val context: Context) {
         }
     }
 
+    private fun encodeOpenSubsonicCredentials(credentials: OpenSubsonicCredentials): String {
+        return JSONObject().apply {
+            put("u", credentials.username)
+            put("s", credentials.secret)
+            put("m", credentials.authMode.name)
+            if (credentials.discoveryUrl.isNotBlank()) {
+                put("d", credentials.discoveryUrl.trim())
+            }
+            if (credentials.twoWayStarSyncEnabled) {
+                put("tw", true)
+            }
+        }.toString()
+    }
+
     private fun decodeOpenSubsonicCredentials(baseUrl: String, encoded: String): OpenSubsonicCredentials? {
         return runCatching {
             val obj = JSONObject(encoded)
@@ -149,7 +193,9 @@ class PureBitPreferences(private val context: Context) {
                 baseUrl = normalizedBase,
                 username = obj.optString("u", ""),
                 secret = obj.optString("s", ""),
-                authMode = OpenSubsonicAuthMode.fromName(obj.optString("m", null))
+                authMode = OpenSubsonicAuthMode.fromName(obj.optString("m", null)),
+                discoveryUrl = obj.optString("d", "").trim(),
+                twoWayStarSyncEnabled = obj.optBoolean("tw", false)
             )
         }.getOrNull()
     }

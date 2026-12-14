@@ -201,4 +201,16 @@
     <string name="opensubsonic_inspector_imported">Imported</string>
     <string name="opensubsonic_inspector_rescan_catalog">Rescan Full Catalog</string>
     <string name="cd_refresh_inspector">Refresh server inspector</string>
+    <string name="opensubsonic_update_url_action">Update Server URL</string>
+    <string name="opensubsonic_update_url_eyebrow">IN-PLACE URL ROTATION</string>
+    <string name="opensubsonic_update_url_title">Update Server URL</string>
+    <string name="opensubsonic_update_url_note">Validates your new URL first, then updates stream and artwork links in place—keeping your server ID, offline downloads, playlists, and Vault links intact.</string>
+    <string name="opensubsonic_label_discovery_url">Discovery JSON URL (optional)</string>
+    <string name="opensubsonic_placeholder_discovery_url">https://gist.githubusercontent.com/.../status.json</string>
+    <string name="opensubsonic_discovery_helper">Optional private JSON URL containing {\"web_url\": \"https://...\"} for rotating tunnel URLs.</string>
+    <string name="opensubsonic_fetch_discovery_action">Fetch from Discovery URL</string>
+    <string name="opensubsonic_fetching_discovery">Resolving Discovery JSON…</string>
+    <string name="opensubsonic_verify_update_action">Verify &amp; Update</string>
+    <string name="opensubsonic_verifying_update">Verifying…</string>
+    <string name="cd_update_server_url">Update server URL</string>
 </resources>

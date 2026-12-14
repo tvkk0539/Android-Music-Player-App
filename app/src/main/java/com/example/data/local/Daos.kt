@@ -25,6 +25,9 @@ interface MediaSourceDao {
     @Query("UPDATE media_sources SET last_scanned_at = :timestamp, track_count = :trackCount WHERE id = :sourceId")
     suspend fun updateScanStats(sourceId: String, timestamp: Long, trackCount: Int)
 
+    @Query("UPDATE media_sources SET root_uri = :newRootUri WHERE id = :sourceId")
+    suspend fun updateRootUri(sourceId: String, newRootUri: String)
+
     @Query("DELETE FROM media_sources WHERE id = :sourceId")
     suspend fun deleteSource(sourceId: String)
 }
@@ -57,6 +60,14 @@ interface TrackDao {
 
     @Query("UPDATE tracks SET is_favorite = :isFavorite WHERE id = :trackId")
     suspend fun setFavorite(trackId: String, isFavorite: Boolean)
+
+    @Query("UPDATE tracks SET stream_uri = :streamUri, artwork_path = :artworkPath, modified_at = :modifiedAt WHERE id = :trackId")
+    suspend fun updateTrackUris(
+        trackId: String,
+        streamUri: String,
+        artworkPath: String?,
+        modifiedAt: Long
+    )
 
     @Query("UPDATE tracks SET codec = :codec, sample_rate_hz = :sampleRateHz, bit_depth = :bitDepth, bitrate_kbps = :bitrateKbps, channels = :channels, duration_ms = CASE WHEN :durationMs > 0 THEN :durationMs ELSE duration_ms END, is_lossless = :isLossless, is_hi_res = :isHiRes WHERE id = :trackId")
     suspend fun updateTechnicalSpecs(

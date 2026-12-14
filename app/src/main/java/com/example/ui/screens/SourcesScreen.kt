@@ -89,6 +89,7 @@ fun SourcesScreen(
     var showOpenSubsonicDialog by remember { mutableStateOf(false) }
     var showWebDavDialog by remember { mutableStateOf(false) }
     var showDirectUrlDialog by remember { mutableStateOf(false) }
+    var sourcePendingUrlUpdate by remember { mutableStateOf<MediaSourceEntity?>(null) }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -214,6 +215,7 @@ fun SourcesScreen(
                     onRescan = { viewModel.rescanSource(source) },
                     onBrowseWebDav = { viewModel.openWebDavBrowser(source) },
                     onInspectOpenSubsonic = { viewModel.openOpenSubsonicInspector(source) },
+                    onUpdateOpenSubsonicUrl = { sourcePendingUrlUpdate = source },
                     onDelete = { viewModel.deleteSource(source) }
                 )
             }
@@ -253,9 +255,26 @@ fun SourcesScreen(
             onRescanCatalog = {
                 openSubsonicInspector.source?.let { viewModel.rescanSource(it) }
             },
+            onUpdateServerUrl = {
+                openSubsonicInspector.source?.let { sourcePendingUrlUpdate = it }
+            },
             onImportPlaylist = { playlist ->
                 viewModel.importOpenSubsonicServerPlaylist(playlist)
             }
+        )
+    }
+
+    sourcePendingUrlUpdate?.let { targetSource ->
+        val savedDiscovery = if (openSubsonicInspector.source?.id == targetSource.id) {
+            openSubsonicInspector.inspection?.discoveryUrl.orEmpty()
+        } else {
+            ""
+        }
+        UpdateOpenSubsonicUrlDialog(
+            source = targetSource,
+            initialDiscoveryUrl = savedDiscovery,
+            viewModel = viewModel,
+            onDismiss = { sourcePendingUrlUpdate = null }
         )
     }
 
@@ -431,6 +450,7 @@ private fun ConfiguredSourceCard(
     onRescan: () -> Unit,
     onBrowseWebDav: () -> Unit,
     onInspectOpenSubsonic: () -> Unit,
+    onUpdateOpenSubsonicUrl: () -> Unit,
     onDelete: () -> Unit
 ) {
     val ext = LocalPureBitColors.current
@@ -558,6 +578,18 @@ private fun ConfiguredSourceCard(
                         Text(
                             text = stringResource(R.string.opensubsonic_inspect_action),
                             style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                    IconButton(
+                        onClick = onUpdateOpenSubsonicUrl,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("source_update_url_${source.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Link,
+                            contentDescription = stringResource(R.string.cd_update_server_url),
+                            tint = ext.hiResGold
                         )
                     }
                 }

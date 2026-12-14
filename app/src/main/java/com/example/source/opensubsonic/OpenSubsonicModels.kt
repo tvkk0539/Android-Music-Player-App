@@ -24,7 +24,9 @@ data class OpenSubsonicCredentials(
     val baseUrl: String,
     val username: String,
     val secret: String,
-    val authMode: OpenSubsonicAuthMode = OpenSubsonicAuthMode.SALTED_TOKEN
+    val authMode: OpenSubsonicAuthMode = OpenSubsonicAuthMode.SALTED_TOKEN,
+    val discoveryUrl: String = "",
+    val twoWayStarSyncEnabled: Boolean = false
 )
 
 /**

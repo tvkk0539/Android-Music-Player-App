@@ -30,6 +30,7 @@ data class OpenSubsonicServerInspection(
     val source: MediaSourceEntity,
     val serverInfo: OpenSubsonicServerInfo,
     val authMode: OpenSubsonicAuthMode,
+    val discoveryUrl: String = "",
     val indexedTrackCount: Int,
     val indexedAlbumCount: Int,
     val indexedArtistCount: Int,
@@ -37,6 +38,26 @@ data class OpenSubsonicServerInspection(
     val losslessTrackCount: Int,
     val playlists: List<OpenSubsonicPlaylistSummary>,
     val playlistFetchWarning: String? = null
+)
+
+/**
+ * Pure entry representing a track whose `streamUri` and/or `artworkPath` must be rewritten
+ * in place during an OpenSubsonic server URL rotation.
+ */
+data class RewrittenTrackUriEntry(
+    val trackId: String,
+    val streamUri: String,
+    val artworkPath: String?
+)
+
+/**
+ * Result returned after validating and atomically rotating an OpenSubsonic server URL in place.
+ */
+data class OpenSubsonicUrlUpdateResult(
+    val updatedSource: MediaSourceEntity,
+    val serverInfo: OpenSubsonicServerInfo,
+    val rewrittenTrackCount: Int,
+    val discoveryUrl: String
 )
 
 /**
@@ -250,6 +271,48 @@ object OpenSubsonicTrackMapper {
             tracksToUpsert = missingTracks
         )
     }
+
+    /**
+     * Computes deterministic in-place URI rewrites for all [tracks] belonging to a rotated
+     * OpenSubsonic server, preserving `TrackEntity.id`, offline downloads, playlists, and Vault links.
+     */
+    fun planTrackUrlRewrite(
+        tracks: List<TrackEntity>,
+        oldBaseUrl: String,
+        newBaseUrl: String
+    ): List<RewrittenTrackUriEntry> {
+        val normalizedOld = OpenSubsonicAuthSigner.normalizeBaseUrl(oldBaseUrl)
+        val normalizedNew = OpenSubsonicAuthSigner.normalizeBaseUrl(newBaseUrl)
+        if (normalizedOld.equals(normalizedNew, ignoreCase = true)) {
+            return emptyList()
+        }
+
+        val updates = ArrayList<RewrittenTrackUriEntry>(tracks.size)
+        for (track in tracks) {
+            val rewrittenStream = OpenSubsonicAuthSigner.rewriteEndpointBaseUrl(
+                existingUrl = track.streamUri,
+                oldBaseUrl = normalizedOld,
+                newBaseUrl = normalizedNew
+            )
+            val rewrittenArtwork = track.artworkPath?.let { art ->
+                OpenSubsonicAuthSigner.rewriteEndpointBaseUrl(
+                    existingUrl = art,
+                    oldBaseUrl = normalizedOld,
+                    newBaseUrl = normalizedNew
+                )
+            }
+            if (rewrittenStream != track.streamUri || rewrittenArtwork != track.artworkPath) {
+                updates.add(
+                    RewrittenTrackUriEntry(
+                        trackId = track.id,
+                        streamUri = rewrittenStream,
+                        artworkPath = rewrittenArtwork
+                    )
+                )
+            }
+        }
+        return updates
+    }
 }
 
 /**
@@ -288,10 +351,17 @@ class OpenSubsonicSyncEngine(
         username: String,
         secret: String,
         authMode: OpenSubsonicAuthMode,
+        discoveryUrl: String = "",
         onProgress: (ScanProgress) -> Unit = {}
     ): Result<OpenSubsonicSyncResult> = withContext(Dispatchers.IO) {
         runCatching {
-            val credentials = validateAndBuildCredentials(baseUrl, username, secret, authMode)
+            val credentials = validateAndBuildCredentials(
+                baseUrl = baseUrl,
+                username = username,
+                secret = secret,
+                authMode = authMode,
+                discoveryUrl = discoveryUrl
+            )
             onProgress(
                 ScanProgress(
                     isScanning = true,
@@ -459,6 +529,7 @@ class OpenSubsonicSyncEngine(
                 source = source,
                 serverInfo = serverInfo,
                 authMode = credentials.authMode,
+                discoveryUrl = credentials.discoveryUrl,
                 indexedTrackCount = indexedTracks.size,
                 indexedAlbumCount = albumCount,
                 indexedArtistCount = artistCount,
@@ -471,6 +542,112 @@ class OpenSubsonicSyncEngine(
             Log.e(
                 TAG,
                 "OpenSubsonic inspection failed for ${source.name}: ${OpenSubsonicAuthSigner.redactUrl(err.message.orEmpty())}"
+            )
+        }.recoverCatching { err ->
+            throw sanitizeThrowable(err)
+        }
+    }
+
+    /**
+     * Resolves an optional private Discovery JSON URL returning `{"web_url": "https://..."}`
+     * without attaching OpenSubsonic credentials.
+     */
+    suspend fun resolveDiscoveryUrl(discoveryUrl: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            client.resolveDiscoveryWebUrl(discoveryUrl)
+        }.recoverCatching { err ->
+            throw sanitizeThrowable(err)
+        }
+    }
+
+    /**
+     * Returns the saved optional Discovery JSON URL for [source], if configured.
+     */
+    suspend fun getSavedDiscoveryUrl(source: MediaSourceEntity): String = withContext(Dispatchers.IO) {
+        runCatching {
+            resolveCredentials(source).discoveryUrl
+        }.getOrDefault("")
+    }
+
+    /**
+     * Validates `/rest/ping` on [newBaseUrl] first, then atomically rotates an existing
+     * OpenSubsonic server's URL in place:
+     * - Preserves `source.id`, all `TrackEntity.id`s, `DownloadEntity` offline files,
+     *   Library playlists, playback queue entries, and Lifetime Vault links.
+     * - Migrates cached credentials in [PureBitPreferences] with zero unauthenticated gap.
+     * - Rewrites `media_sources.root_uri`, `tracks.stream_uri`, and `tracks.artwork_path`
+     *   in a single Room transaction.
+     */
+    suspend fun updateServerUrl(
+        source: MediaSourceEntity,
+        newBaseUrl: String,
+        discoveryUrl: String? = null
+    ): Result<OpenSubsonicUrlUpdateResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(source.type == SourceType.OPENSUBSONIC) {
+                "Only OpenSubsonic sources support in-place server URL rotation."
+            }
+            val normalizedNewBase = OpenSubsonicAuthSigner.normalizeBaseUrl(newBaseUrl)
+            val existingCreds = resolveCredentials(source)
+            val validatedDiscoveryUrl = when {
+                discoveryUrl == null -> existingCreds.discoveryUrl
+                discoveryUrl.isBlank() -> ""
+                else -> OpenSubsonicAuthSigner.validateDiscoveryUrl(discoveryUrl)
+            }
+
+            // Guard against base URL collision with a different saved OpenSubsonic source
+            val duplicateSource = repository.getAllSourcesOnce().firstOrNull { other ->
+                other.id != source.id &&
+                    other.type == SourceType.OPENSUBSONIC &&
+                    runCatching { OpenSubsonicAuthSigner.normalizeBaseUrl(other.rootUri) }
+                        .getOrElse { other.rootUri.trimEnd('/') }
+                        .equals(normalizedNewBase, ignoreCase = true)
+            }
+            if (duplicateSource != null) {
+                throw OpenSubsonicException(
+                    message = "Server URL is already configured under '${duplicateSource.name}'."
+                )
+            }
+
+            val candidateCreds = existingCreds.copy(
+                baseUrl = normalizedNewBase,
+                discoveryUrl = validatedDiscoveryUrl
+            )
+            // Pre-flight validation: never mutate DataStore or Room if the new URL cannot authenticate
+            val serverInfo = client.pingAndProbe(candidateCreds)
+            val finalNewBase = serverInfo.normalizedBaseUrl
+            val finalCreds = candidateCreds.copy(baseUrl = finalNewBase)
+
+            val existingTracks = repository.getTracksBySource(source.id)
+            val rewrites = OpenSubsonicTrackMapper.planTrackUrlRewrite(
+                tracks = existingTracks,
+                oldBaseUrl = source.rootUri,
+                newBaseUrl = finalNewBase
+            )
+
+            // Zero-gap credential migration first, then atomic Room UPDATE transaction
+            repository.preferences.migrateOpenSubsonicCredentials(
+                oldBaseUrl = source.rootUri,
+                newCredentials = finalCreds
+            )
+            repository.updateOpenSubsonicServerUrlAtomically(
+                sourceId = source.id,
+                newRootUri = finalNewBase,
+                rewrittenTrackUris = rewrites.map { entry ->
+                    Triple(entry.trackId, entry.streamUri, entry.artworkPath)
+                }
+            )
+
+            OpenSubsonicUrlUpdateResult(
+                updatedSource = source.copy(rootUri = finalNewBase),
+                serverInfo = serverInfo,
+                rewrittenTrackCount = rewrites.size,
+                discoveryUrl = validatedDiscoveryUrl
+            )
+        }.onFailure { err ->
+            Log.e(
+                TAG,
+                "Failed to rotate OpenSubsonic URL for ${source.name}: ${OpenSubsonicAuthSigner.redactUrl(err.message.orEmpty())}"
             )
         }.recoverCatching { err ->
             throw sanitizeThrowable(err)
@@ -557,11 +734,17 @@ class OpenSubsonicSyncEngine(
         baseUrl: String,
         username: String,
         secret: String,
-        authMode: OpenSubsonicAuthMode
+        authMode: OpenSubsonicAuthMode,
+        discoveryUrl: String = ""
     ): OpenSubsonicCredentials {
         val normalizedBase = OpenSubsonicAuthSigner.normalizeBaseUrl(baseUrl)
         val trimmedUser = username.trim()
         val trimmedSecret = secret.trim()
+        val validatedDiscovery = if (discoveryUrl.isBlank()) {
+            ""
+        } else {
+            OpenSubsonicAuthSigner.validateDiscoveryUrl(discoveryUrl)
+        }
 
         when (authMode) {
             OpenSubsonicAuthMode.API_KEY -> {
@@ -578,7 +761,8 @@ class OpenSubsonicSyncEngine(
             baseUrl = normalizedBase,
             username = trimmedUser,
             secret = trimmedSecret,
-            authMode = authMode
+            authMode = authMode,
+            discoveryUrl = validatedDiscovery
         )
     }
 
