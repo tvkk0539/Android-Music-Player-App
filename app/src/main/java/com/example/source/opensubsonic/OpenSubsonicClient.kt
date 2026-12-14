@@ -177,6 +177,56 @@ class OpenSubsonicClient(
     }
 
     /**
+     * Stars a song on the OpenSubsonic server via `/rest/star?id=<songId>`.
+     * Validates the `subsonic-response` envelope so protocol errors fail cleanly.
+     */
+    suspend fun starSong(
+        credentials: OpenSubsonicCredentials,
+        songId: String
+    ): Unit = withContext(Dispatchers.IO) {
+        val cleanId = songId.trim()
+        require(cleanId.isNotEmpty()) { "Song ID cannot be blank." }
+        val normalizedCreds = credentials.copy(
+            baseUrl = OpenSubsonicAuthSigner.normalizeBaseUrl(credentials.baseUrl)
+        )
+        val body = executeJsonGet(
+            credentials = normalizedCreds,
+            endpoint = "star",
+            params = mapOf("id" to cleanId)
+        )
+        OpenSubsonicJsonParser.parseEnvelope(body)
+    }
+
+    /**
+     * Unstars a song on the OpenSubsonic server via `/rest/unstar?id=<songId>`.
+     * Validates the `subsonic-response` envelope so protocol errors fail cleanly.
+     */
+    suspend fun unstarSong(
+        credentials: OpenSubsonicCredentials,
+        songId: String
+    ): Unit = withContext(Dispatchers.IO) {
+        val cleanId = songId.trim()
+        require(cleanId.isNotEmpty()) { "Song ID cannot be blank." }
+        val normalizedCreds = credentials.copy(
+            baseUrl = OpenSubsonicAuthSigner.normalizeBaseUrl(credentials.baseUrl)
+        )
+        val body = executeJsonGet(
+            credentials = normalizedCreds,
+            endpoint = "unstar",
+            params = mapOf("id" to cleanId)
+        )
+        OpenSubsonicJsonParser.parseEnvelope(body)
+    }
+
+    /** Alias for [starSong] matching Subsonic REST naming. */
+    suspend fun star(credentials: OpenSubsonicCredentials, songId: String) =
+        starSong(credentials, songId)
+
+    /** Alias for [unstarSong] matching Subsonic REST naming. */
+    suspend fun unstar(credentials: OpenSubsonicCredentials, songId: String) =
+        unstarSong(credentials, songId)
+
+    /**
      * Strictly on-demand server lyrics fetch (called only when user manually requests it
      * or explicitly opts in; never invoked automatically during sync or playback by default).
      *

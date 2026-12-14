@@ -23,10 +23,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -36,6 +39,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -49,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.source.opensubsonic.OpenSubsonicAuthMode
 import com.example.source.opensubsonic.OpenSubsonicAuthSigner
+import com.example.source.opensubsonic.OpenSubsonicPlaylistBadge
 import com.example.source.opensubsonic.OpenSubsonicPlaylistSummary
 import com.example.source.opensubsonic.OpenSubsonicServerInspection
 import com.example.ui.OpenSubsonicInspectorUiState
@@ -64,6 +70,7 @@ fun OpenSubsonicInspectorSheet(
     onRefresh: () -> Unit,
     onRescanCatalog: () -> Unit,
     onUpdateServerUrl: () -> Unit,
+    onToggleTwoWayStarSync: (Boolean) -> Unit,
     onImportPlaylist: (OpenSubsonicPlaylistSummary) -> Unit
 ) {
     val source = state.source ?: return
@@ -261,8 +268,10 @@ fun OpenSubsonicInspectorSheet(
                     state.inspection != null -> {
                         InspectorContentBody(
                             inspection = state.inspection,
+                            isUpdatingStarSync = state.isUpdatingStarSync,
                             importingPlaylistIds = state.importingPlaylistIds,
                             importedPlaylistIds = state.importedPlaylistIds,
+                            onToggleTwoWayStarSync = onToggleTwoWayStarSync,
                             onImportPlaylist = onImportPlaylist
                         )
                     }
@@ -330,8 +339,10 @@ fun OpenSubsonicInspectorSheet(
 @Composable
 private fun InspectorContentBody(
     inspection: OpenSubsonicServerInspection,
+    isUpdatingStarSync: Boolean,
     importingPlaylistIds: Set<String>,
     importedPlaylistIds: Set<String>,
+    onToggleTwoWayStarSync: (Boolean) -> Unit,
     onImportPlaylist: (OpenSubsonicPlaylistSummary) -> Unit
 ) {
     val ext = LocalPureBitColors.current
@@ -453,10 +464,96 @@ private fun InspectorContentBody(
         }
     }
 
-    // Server Playlists
+    // Opt-In Two-Way Star Sync Toggle (Default OFF)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = "${stringResource(R.string.opensubsonic_inspector_playlists_section)} (${inspection.playlists.size})",
+            text = stringResource(R.string.opensubsonic_inspector_star_sync_section),
+            style = MonoSpecStyle,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Surface(
+            color = if (inspection.twoWayStarSyncEnabled) {
+                ext.hiResGold.copy(alpha = 0.10f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f)
+            },
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(
+                1.dp,
+                if (inspection.twoWayStarSyncEnabled) {
+                    ext.hiResGold.copy(alpha = 0.45f)
+                } else {
+                    ext.hairlineBorder
+                }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("inspector_two_way_star_sync_card")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = if (inspection.twoWayStarSyncEnabled) {
+                        Icons.Filled.Star
+                    } else {
+                        Icons.Outlined.StarOutline
+                    },
+                    contentDescription = null,
+                    tint = if (inspection.twoWayStarSyncEnabled) {
+                        ext.hiResGold
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(22.dp)
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.opensubsonic_inspector_star_sync_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.opensubsonic_inspector_star_sync_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = inspection.twoWayStarSyncEnabled,
+                    onCheckedChange = onToggleTwoWayStarSync,
+                    enabled = !isUpdatingStarSync,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.background,
+                        checkedTrackColor = ext.hiResGold
+                    ),
+                    modifier = Modifier.testTag("inspector_two_way_star_sync_switch")
+                )
+            }
+        }
+    }
+
+    // Server Playlists & [Collection] Distinction
+    val collectionCount = remember(inspection.playlists) {
+        inspection.playlists.count { OpenSubsonicPlaylistBadge.classify(it.name).first }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = buildString {
+                append(stringResource(R.string.opensubsonic_inspector_playlists_section))
+                append(" (${inspection.playlists.size}")
+                if (collectionCount > 0) {
+                    append(" · $collectionCount COLLECTION${if (collectionCount == 1) "" else "S"}")
+                }
+                append(")")
+            },
             style = MonoSpecStyle,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -548,16 +645,27 @@ private fun ServerPlaylistImportRow(
     onImport: () -> Unit
 ) {
     val ext = LocalPureBitColors.current
+    val (isCollection, displayName) = remember(playlist.name) {
+        OpenSubsonicPlaylistBadge.classify(playlist.name)
+    }
     val durationLabel = remember(playlist.durationSec) {
         formatPlaylistDuration(playlist.durationSec)
     }
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        color = if (isCollection) {
+            ext.hiResGold.copy(alpha = 0.08f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        },
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(
             1.dp,
-            if (isImported) ext.verifiedEmerald.copy(alpha = 0.45f) else ext.hairlineBorder
+            when {
+                isImported -> ext.verifiedEmerald.copy(alpha = 0.45f)
+                isCollection -> ext.hiResGold.copy(alpha = 0.40f)
+                else -> ext.hairlineBorder
+            }
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -571,14 +679,36 @@ private fun ServerPlaylistImportRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                imageVector = if (isCollection) {
+                    Icons.Filled.CollectionsBookmark
+                } else {
+                    Icons.AutoMirrored.Filled.QueueMusic
+                },
                 contentDescription = null,
                 tint = if (isImported) ext.verifiedEmerald else ext.hiResGold,
                 modifier = Modifier.size(22.dp)
             )
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (isCollection) {
+                    Surface(
+                        color = ext.hiResGoldContainer,
+                        shape = RoundedCornerShape(4.dp),
+                        border = BorderStroke(0.75.dp, ext.hiResGold.copy(alpha = 0.50f)),
+                        modifier = Modifier.testTag("inspector_collection_badge_${playlist.id}")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.opensubsonic_inspector_collection_badge),
+                            style = MonoSpecStyle,
+                            color = ext.hiResGold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                }
                 Text(
-                    text = playlist.name.ifBlank { "Untitled Playlist" },
+                    text = displayName,
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,

@@ -46,13 +46,13 @@ PureBit enforces a **strict physical separation** between its two Room SQLite da
 
 | Aspect | Database 1: Discovery Index (`purebit_library.db`) | Database 2: Lifetime Vault (`purebit_vault.db`) |
 |---|---|---|
-| **Room Class & Version** | `PureBitDatabase` (**v3**) | `PureBitVaultDatabase` (**v2**, `SCHEMA_TAG = "purebit_vault_v2"`) |
+| **Room Class & Version** | `PureBitDatabase` (**v4**) | `PureBitVaultDatabase` (**v2**, `SCHEMA_TAG = "purebit_vault_v2"`) |
 | **Role** | Device-local index of scanned folders, WebDAV shares, downloads, library playlists, active playback session, and `vault_track_links` bridge | Portable lifetime curated tracks, Vault favorites, and Vault playlists—backed up to Google Drive / SAF and restorable on any phone |
 | **File Paths / URIs?** | Allowed (`stream_uri`, `relative_path`, `artwork_path`, `local_file_path`) | **STRICTLY FORBIDDEN.** Zero `stream_uri`, `source_id`, `relative_path`, `artwork_path`, or device-specific IDs |
 | **Population** | Automatic local/cloud scanning | **Strictly manual** user curation ("Save to My Vault") |
 
 ### Database Rules
-1. **Non-Destructive Migrations Only:** Never wipe user data on upgrade. Every schema change requires an explicit Room `Migration` (e.g., `MIGRATION_2_3` on `PureBitDatabase`, `MIGRATION_1_2` on `PureBitVaultDatabase`) registered in `addMigrations(...)`.
+1. **Non-Destructive Migrations Only:** Never wipe user data on upgrade. Every schema change requires an explicit Room `Migration` (e.g., `MIGRATION_2_3`, `MIGRATION_3_4` on `PureBitDatabase`, `MIGRATION_1_2` on `PureBitVaultDatabase`) registered in `addMigrations(...)`.
 2. **Metadata Parity Across Both Databases:** Whenever a portable musical metadata field (such as `composer`, `disc_number`, `year`, `album_artist`, `genre`) is added or enriched in `TrackEntity`, evaluate whether it belongs in `VaultTrackEntity` too—and keep `VaultRepository` enrichment + migration backward-compatible so older Vault backups always restore cleanly.
 3. **Zero Vault Bloat:** Large binary payloads (cover art JPEGs, audio blobs, raw `.ttml`/`.lrc` lyric payloads) must **never** be stored inside `purebit_vault.db`. Keep the Vault SQLite file tiny, pure, and fast to checkpoint and sync.
 4. **Pure-Kotlin Binary Metadata First:** Android's `MediaMetadataRetriever` frequently omits `COMPOSER`, `DISC_NUMBER`, `DATE`, `LABEL`, or embedded art/lyrics on FLAC, ALAC/M4A, and ID3v2.4 files. Always pair retriever extraction with bounds-checked pure-Kotlin binary fallbacks (`AudioTagInspector`, `AudioHeaderParser`, `EmbeddedArtworkExtractor`, `EmbeddedLyricsReader`).
@@ -119,4 +119,5 @@ Before marking any code change or blueprint phase complete:
 - `/docs/LYRICS_BLUEPRINT.md` — 100% Offline Syllable & TTML Lyrics Engine + 60fps canvas + Inline & Full-Screen Cinema modes (3/3 Phases Complete).
 - `/docs/MENU_HUB_BLUEPRINT.md` — Future-ready bottom bar (`Library`, `Menu`, reserving 2 slots for upcoming tabs) & Editorial Menu Command Center with 5 dedicated sub-screens for Sources, Downloads, Audio Engine, Vault Backup, and System Diagnostics (4/4 Phases Complete).
 - `/docs/OPENSUBSONIC_BLUEPRINT.md` — Universal OpenSubsonic / Subsonic 1.16.1 integration (Navidrome, Gonic, custom servers) with dynamic salted-token OkHttp signing, raw lossless streaming, authenticated cover art, offline downloads, Library source filtering, strictly optional on-demand server lyrics, Server Inspector, and 1-tap server playlist import (5/5 Phases Complete).
+- `/docs/NEON_ARCHIVE_OPENSUBSONIC_BLUEPRINT.md` — Neon Archive OpenSubsonic bridge upgrades: in-place rotating server URL updates with optional private Discovery JSON resolution preserving `sourceId`/offline downloads, `Semaphore(4)` bounded concurrent album syncing, optional `replayGain` & `neonForensics` telemetry (`purebit_library.db` v4 + `TrackDetailsSheet`), and opt-in Two-Way Star Sync with `[Collection]` playlist badges (4/4 Phases Complete).
 - `/docs/BLUEPRINT_TEMPLATE.md` — Standard template for architecting and tracking all future phased initiatives.

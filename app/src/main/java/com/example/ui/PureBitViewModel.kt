@@ -95,6 +95,7 @@ data class OpenSubsonicInspectorUiState(
     val isLoading: Boolean = false,
     val inspection: OpenSubsonicServerInspection? = null,
     val errorMessage: String? = null,
+    val isUpdatingStarSync: Boolean = false,
     val importingPlaylistIds: Set<String> = emptySet(),
     val importedPlaylistIds: Set<String> = emptySet()
 )
@@ -385,6 +386,7 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
             viewModelScope.launch {
                 repository.toggleFavorite(track.id, currentlyFavorite = false)
                 _snackbarEvents.tryEmit("Added '${track.title}' to Favorites")
+                syncOpenSubsonicFavoriteAsync(track, starred = true)
             }
         }
     }
@@ -401,7 +403,19 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
                 is PendingFavoriteRemoval.LibraryTrack -> {
                     repository.toggleFavorite(pending.track.id, currentlyFavorite = true)
                     _snackbarEvents.tryEmit("Removed '${pending.title}' from Favorites")
+                    syncOpenSubsonicFavoriteAsync(pending.track, starred = false)
                 }
+            }
+        }
+    }
+
+    private fun syncOpenSubsonicFavoriteAsync(track: TrackEntity, starred: Boolean) {
+        viewModelScope.launch {
+            openSubsonicSyncEngine.syncTrackStarToServer(track, starred).onFailure { err ->
+                val safeMsg = OpenSubsonicAuthSigner.redactUrl(
+                    err.localizedMessage ?: "server unreachable"
+                )
+                _snackbarEvents.tryEmit("Saved locally · server star sync deferred ($safeMsg)")
             }
         }
     }
@@ -786,6 +800,36 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
                     err.localizedMessage ?: "Playlist import failed."
                 )
                 _snackbarEvents.tryEmit("Could not import playlist: $safeMsg")
+            }
+        }
+    }
+
+    fun setOpenSubsonicTwoWayStarSync(enabled: Boolean) {
+        val source = _openSubsonicInspector.value.source ?: return
+        if (_openSubsonicInspector.value.isUpdatingStarSync) return
+        viewModelScope.launch {
+            _openSubsonicInspector.update { it.copy(isUpdatingStarSync = true) }
+            val result = openSubsonicSyncEngine.setTwoWayStarSync(source, enabled)
+            result.onSuccess { saved ->
+                _openSubsonicInspector.update { state ->
+                    if (!state.isOpen || state.source?.id != source.id) return@update state
+                    state.copy(
+                        isUpdatingStarSync = false,
+                        inspection = state.inspection?.copy(twoWayStarSyncEnabled = saved)
+                    )
+                }
+                val msg = if (saved) {
+                    "Two-Way Star Sync enabled for '${source.name}'"
+                } else {
+                    "Two-Way Star Sync disabled for '${source.name}' (favorites stay local)"
+                }
+                _snackbarEvents.tryEmit(msg)
+            }.onFailure { err ->
+                _openSubsonicInspector.update { it.copy(isUpdatingStarSync = false) }
+                val safeMsg = OpenSubsonicAuthSigner.redactUrl(
+                    err.localizedMessage ?: "Unable to update Star Sync preference."
+                )
+                _snackbarEvents.tryEmit(safeMsg)
             }
         }
     }

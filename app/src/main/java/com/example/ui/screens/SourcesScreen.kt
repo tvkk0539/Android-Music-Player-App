@@ -258,6 +258,9 @@ fun SourcesScreen(
             onUpdateServerUrl = {
                 openSubsonicInspector.source?.let { sourcePendingUrlUpdate = it }
             },
+            onToggleTwoWayStarSync = { enabled ->
+                viewModel.setOpenSubsonicTwoWayStarSync(enabled)
+            },
             onImportPlaylist = { playlist ->
                 viewModel.importOpenSubsonicServerPlaylist(playlist)
             }

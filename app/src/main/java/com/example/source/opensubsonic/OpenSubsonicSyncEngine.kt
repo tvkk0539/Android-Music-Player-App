@@ -31,6 +31,7 @@ data class OpenSubsonicServerInspection(
     val serverInfo: OpenSubsonicServerInfo,
     val authMode: OpenSubsonicAuthMode,
     val discoveryUrl: String = "",
+    val twoWayStarSyncEnabled: Boolean = false,
     val indexedTrackCount: Int,
     val indexedAlbumCount: Int,
     val indexedArtistCount: Int,
@@ -143,7 +144,8 @@ object OpenSubsonicTrackMapper {
         source: MediaSourceEntity,
         song: OpenSubsonicSong,
         prior: TrackEntity? = null,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        mergeServerStarred: Boolean = false
     ): TrackEntity {
         val trackId = trackIdFor(source.id, song.id)
         val unsignedStreamUrl = OpenSubsonicAuthSigner.buildUnsignedStreamUrl(
@@ -227,7 +229,11 @@ object OpenSubsonicTrackMapper {
             fileSizeBytes = song.sizeBytes.coerceAtLeast(0L),
             isLossless = isLossless,
             isHiRes = isHiRes,
-            isFavorite = prior?.isFavorite ?: false,
+            isFavorite = if (mergeServerStarred) {
+                (prior?.isFavorite ?: false) || song.isStarred
+            } else {
+                prior?.isFavorite ?: false
+            },
             addedAt = prior?.addedAt ?: nowMs,
             modifiedAt = nowMs,
             replayGainTrackGainDb = song.replayGain?.trackGain,
@@ -474,7 +480,8 @@ class OpenSubsonicSyncEngine(
                     source = source,
                     song = song,
                     prior = priorMap[expectedId],
-                    nowMs = nowMs
+                    nowMs = nowMs,
+                    mergeServerStarred = credentials.twoWayStarSyncEnabled
                 )
             }
 
@@ -541,6 +548,7 @@ class OpenSubsonicSyncEngine(
                 serverInfo = serverInfo,
                 authMode = credentials.authMode,
                 discoveryUrl = credentials.discoveryUrl,
+                twoWayStarSyncEnabled = credentials.twoWayStarSyncEnabled,
                 indexedTrackCount = indexedTracks.size,
                 indexedAlbumCount = albumCount,
                 indexedArtistCount = artistCount,
@@ -701,10 +709,15 @@ class OpenSubsonicSyncEngine(
                 )
             }
 
-            val cleanName = playlist.name.trim().ifBlank { "OpenSubsonic Playlist" }
+            val (isCollection, classifiedName) = OpenSubsonicPlaylistBadge.classify(playlist.name)
+            val cleanName = classifiedName.ifBlank { "OpenSubsonic Playlist" }
             val created = repository.createPlaylist(
                 name = cleanName,
-                description = "Imported from ${source.name}"
+                description = if (isCollection) {
+                    "Collection imported from ${source.name}"
+                } else {
+                    "Imported from ${source.name}"
+                }
             )
             plan.orderedTrackIds.forEach { trackId ->
                 repository.addTrackToPlaylist(created.id, trackId)
@@ -720,6 +733,79 @@ class OpenSubsonicSyncEngine(
             Log.e(
                 TAG,
                 "Failed to import playlist '${playlist.name}': ${OpenSubsonicAuthSigner.redactUrl(err.message.orEmpty())}"
+            )
+        }.recoverCatching { err ->
+            throw sanitizeThrowable(err)
+        }
+    }
+
+    /**
+     * Persists the per-server opt-in Two-Way Star Sync toggle in [PureBitPreferences]
+     * (never stored in Room SQLite; defaults to `false`).
+     */
+    suspend fun setTwoWayStarSync(
+        source: MediaSourceEntity,
+        enabled: Boolean
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(source.type == SourceType.OPENSUBSONIC) {
+                "Two-Way Star Sync is only available for OpenSubsonic servers."
+            }
+            val existing = resolveCredentials(source)
+            val updated = existing.copy(twoWayStarSyncEnabled = enabled)
+            repository.preferences.saveOpenSubsonicCredentials(updated)
+            enabled
+        }.recoverCatching { err ->
+            throw sanitizeThrowable(err)
+        }
+    }
+
+    /**
+     * Asynchronously pushes a local favorite change (`/rest/star` or `/rest/unstar`) back to
+     * the track's OpenSubsonic server ONLY when the user has explicitly opted in for that server.
+     *
+     * Returns `Result.success(false)` with zero network traffic for local tracks, non-OpenSubsonic
+     * sources, or servers with Two-Way Star Sync left OFF (the default).
+     */
+    suspend fun syncTrackStarToServer(
+        track: TrackEntity,
+        starred: Boolean
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!OpenSubsonicDownloadResolver.isOpenSubsonicTrack(track)) {
+                return@runCatching false
+            }
+            val songId = OpenSubsonicAuthSigner.extractSongIdFromUrl(track.streamUri)
+                ?: return@runCatching false
+
+            val sourceBaseUrl = repository.getAllSourcesOnce()
+                .firstOrNull { it.id == track.sourceId && it.type == SourceType.OPENSUBSONIC }
+                ?.rootUri
+                ?: runCatching { OpenSubsonicAuthSigner.normalizeBaseUrl(track.streamUri) }.getOrNull()
+                ?: return@runCatching false
+
+            val credentials = repository.preferences.getCachedOpenSubsonicCredentialsByBaseUrl(sourceBaseUrl)
+                ?: run {
+                    repository.preferences.preloadAuthCache()
+                    repository.preferences.getCachedOpenSubsonicCredentialsByBaseUrl(sourceBaseUrl)
+                }
+                ?: return@runCatching false
+
+            if (!credentials.twoWayStarSyncEnabled) {
+                return@runCatching false
+            }
+
+            if (starred) {
+                client.starSong(credentials, songId)
+            } else {
+                client.unstarSong(credentials, songId)
+            }
+            true
+        }.onFailure { err ->
+            Log.w(
+                TAG,
+                "Outbound OpenSubsonic ${if (starred) "star" else "unstar"} skipped for '${track.title}': " +
+                    OpenSubsonicAuthSigner.redactUrl(err.message.orEmpty())
             )
         }.recoverCatching { err ->
             throw sanitizeThrowable(err)

@@ -154,6 +154,30 @@ data class OpenSubsonicPlaylistSummary(
     val coverArtId: String = ""
 )
 
+/**
+ * Classifies server playlists prefixed with `[Collection]` (case-insensitive),
+ * allowing Neon Archive collections to render with a crisp editorial badge while
+ * leaving standard Navidrome/Gonic/Subsonic playlist names untouched.
+ */
+object OpenSubsonicPlaylistBadge {
+    private val COLLECTION_PREFIX_REGEX = Regex(
+        pattern = """^\s*\[\s*collection\s*]\s*[-:–—]?\s*""",
+        option = RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Returns `(isCollection, displayName)` with the leading `[Collection]` prefix stripped
+     * when present (falling back to the trimmed raw name if nothing follows the prefix).
+     */
+    fun classify(rawName: String): Pair<Boolean, String> {
+        val trimmed = rawName.trim()
+        if (trimmed.isEmpty()) return false to "Untitled Playlist"
+        val match = COLLECTION_PREFIX_REGEX.find(trimmed) ?: return false to trimmed
+        val stripped = trimmed.removeRange(match.range).trim()
+        return true to stripped.ifEmpty { trimmed }
+    }
+}
+
 data class OpenSubsonicStructuredLyricLine(
     val startMs: Long?,
     val text: String
