@@ -117,5 +117,5 @@ Before marking any code change or blueprint phase complete:
 - `/docs/ARCHITECTURE.md` — Core hybrid player, Media3 audio engine, WebDAV/SAF sources, and theme architecture.
 - `/docs/VAULT_BLUEPRINT.md` — Dual-database Lifetime Vault, smart reconciliation engine, and Google Drive / SAF backup & restore (6/6 Phases Complete).
 - `/docs/LYRICS_BLUEPRINT.md` — 100% Offline Syllable & TTML Lyrics Engine + 60fps canvas + Inline & Full-Screen Cinema modes (3/3 Phases Complete).
-- `/docs/MENU_HUB_BLUEPRINT.md` — Future-ready bottom bar (`Library`, `Menu`, reserving 2 slots for upcoming tabs) & Editorial Menu Command Center with 5 dedicated sub-screens for Sources, Downloads, Audio Engine, Vault Backup, and System Diagnostics (0/4 Phases Complete).
+- `/docs/MENU_HUB_BLUEPRINT.md` — Future-ready bottom bar (`Library`, `Menu`, reserving 2 slots for upcoming tabs) & Editorial Menu Command Center with 5 dedicated sub-screens for Sources, Downloads, Audio Engine, Vault Backup, and System Diagnostics (4/4 Phases Complete).
 - `/docs/BLUEPRINT_TEMPLATE.md` — Standard template for architecting and tracking all future phased initiatives.

@@ -4,6 +4,7 @@
 
     <!-- Navigation -->
     <string name="nav_library">Library</string>
+    <string name="nav_menu">Menu</string>
     <string name="nav_sources">Sources</string>
     <string name="nav_downloads">Downloads</string>
     <string name="nav_settings">Audio</string>
@@ -72,4 +73,78 @@
     <string name="track_details_specs_section">AUDIO SPECIFICATION</string>
     <string name="track_details_source_section">SOURCE &amp; PLAYBACK</string>
     <string name="track_details_inspect_signal_path">Inspect Full Signal Path</string>
+
+    <!-- Menu Hub Command Center -->
+    <string name="menu_eyebrow">PUREBIT CONTROL</string>
+    <string name="menu_title">Menu</string>
+    <string name="menu_live_output_eyebrow">LIVE OUTPUT SIGNAL</string>
+    <string name="menu_inspect_signal_short">Inspect</string>
+    <string name="menu_section_media_storage">MEDIA &amp; STORAGE</string>
+    <string name="menu_section_audio_playback">AUDIO &amp; PLAYBACK</string>
+    <string name="menu_section_lifetime_vault">LIFETIME VAULT</string>
+    <string name="menu_section_system_diagnostics">SYSTEM &amp; DIAGNOSTICS</string>
+
+    <string name="menu_row_sources_title">Sources &amp; Cloud Servers</string>
+    <string name="menu_row_sources_empty">Connect local lossless folders or WebDAV servers</string>
+    <string name="menu_row_downloads_title">Offline Downloads</string>
+    <string name="menu_row_downloads_empty">Download cloud tracks for offline listening</string>
+    <string name="menu_row_audio_title">Audio Engine &amp; USB DAC</string>
+    <string name="menu_row_vault_title">Vault Sync &amp; Backup</string>
+    <string name="menu_row_system_title">System &amp; Diagnostics</string>
+
+    <string name="menu_quick_scan">Scan All</string>
+    <string name="cd_menu_quick_scan">Rescan all music sources</string>
+    <string name="cd_open_section">Open section</string>
+
+    <string name="menu_sub_sources_eyebrow">LOCAL &amp; PERSONAL CLOUD</string>
+    <string name="menu_sub_downloads_eyebrow">APP-PRIVATE OFFLINE VAULT</string>
+    <string name="menu_sub_audio_eyebrow">PLAYBACK ENGINE &amp; HARDWARE</string>
+    <string name="menu_sub_vault_eyebrow">LIFETIME VAULT · PUREBIT_VAULT.DB</string>
+    <string name="menu_sub_system_eyebrow">SYSTEM HEALTH &amp; DIAGNOSTICS</string>
+    <string name="menu_sub_audio_title">Audio Engine</string>
+    <string name="menu_sub_vault_title">Vault Sync &amp; Backup</string>
+    <string name="menu_sub_system_title">System &amp; Diagnostics</string>
+
+    <!-- Audio Engine Screen -->
+    <string name="audio_signal_path_eyebrow">LIVE AUDIO SIGNAL PATH</string>
+    <string name="audio_pipeline_section">PLAYBACK PIPELINE &amp; OUTPUT</string>
+    <string name="audio_buffer_section">CLOUD STREAMING BUFFER PROFILE</string>
+    <string name="audio_bit_perfect_title">Android 14+ Bit-Perfect USB DAC</string>
+    <string name="audio_bit_perfect_subtitle">Negotiates MIXER_BEHAVIOR_BIT_PERFECT directly with USB DAC HAL when supported by device &amp; track format.</string>
+    <string name="audio_gapless_title">Gapless Lossless Playback</string>
+    <string name="audio_gapless_subtitle">Seamless frame-accurate transitions for live albums and classical suites.</string>
+    <string name="audio_float_pcm_title">High-Precision Float PCM Output</string>
+    <string name="audio_float_pcm_subtitle">Preserves 24-bit/32-bit dynamic headroom through Media3 DefaultAudioSink.</string>
+    <string name="audio_wifi_only_title">Wi-Fi Only Offline Downloads</string>
+    <string name="audio_wifi_only_subtitle">Prefer Wi-Fi before downloading large 24-bit FLAC/WAV files.</string>
+    <string name="audio_hardware_rates_prefix">HARDWARE RATES</string>
+
+    <!-- Vault Sync & Backup Screen -->
+    <string name="vault_db_eyebrow">LIFETIME VAULT · PUREBIT_VAULT.DB</string>
+    <string name="vault_empty_description">Stored in a separate portable SQLite database with zero device file paths. Save tracks, albums, or playlists from your Library or Now Playing.</string>
+    <string name="vault_stat_tracks">TRACKS</string>
+    <string name="vault_stat_albums">ALBUMS</string>
+    <string name="vault_stat_playlists">PLAYLISTS</string>
+    <string name="vault_inspect_links">Inspect Links</string>
+    <string name="vault_rematch">Re-Match</string>
+    <string name="vault_cloud_backup_eyebrow">CLOUD BACKUP · GOOGLE DRIVE</string>
+    <string name="vault_portable_file_eyebrow">INSTANT FILE PICKER · LOCAL / SD / DRIVE APP</string>
+    <string name="vault_portable_file_note">Export or restore your portable Vault SQLite file with zero device paths. Restoring automatically re-links tracks across scattered folders and WebDAV servers.</string>
+
+    <!-- System & Diagnostics Screen -->
+    <string name="system_health_section">BACKGROUND STABILITY &amp; TELEMETRY</string>
+    <string name="system_permissions_title">Permissions &amp; Background Stability</string>
+    <string name="system_status_optimal">OPTIMAL</string>
+    <string name="system_status_action">CHECK</string>
+    <string name="system_crash_title">Crash Reports &amp; Diagnostics</string>
+    <string name="system_crash_idle_subtitle">Flight recorder armed · Email bug snapshots anytime</string>
+    <string name="system_catalog_section">ROOM SQLITE CATALOG · PUREBIT_LIBRARY.DB</string>
+    <string name="system_stat_tracks">INDEXED</string>
+    <string name="system_stat_folders">LOCAL</string>
+    <string name="system_stat_cloud">CLOUD</string>
+    <string name="system_rescan_all">Rescan All Local &amp; WebDAV Sources</string>
+    <string name="system_about_section">PUREBIT ARCHITECTURE &amp; RUNTIME</string>
+    <string name="system_about_dual_db">Dual-Database Isolation: Local Index (v3) · Portable Vault (v2)</string>
+    <string name="system_bit_perfect_os_ready">Android 14+ Bit-Perfect HAL Ready</string>
+    <string name="system_standard_os_hal">Standard Android Audio HAL</string>
 </resources>

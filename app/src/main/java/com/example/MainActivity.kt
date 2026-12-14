@@ -13,14 +13,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -31,13 +35,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudQueue
-import androidx.compose.material.icons.filled.DownloadForOffline
-import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.outlined.CloudQueue
-import androidx.compose.material.icons.outlined.DownloadForOffline
-import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -49,10 +49,12 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,6 +78,7 @@ import com.example.diagnostics.CrashReport
 import com.example.diagnostics.CrashReportSharer
 import com.example.ui.PureBitViewModel
 import com.example.ui.screens.ConfirmRemoveFavoriteDialog
+import com.example.ui.screens.AudioEngineScreen
 import com.example.ui.screens.ConfirmVaultRestoreDialog
 import com.example.ui.screens.CrashRecoveryDialog
 import com.example.ui.screens.CrashReportViewerDialog
@@ -85,13 +88,21 @@ import com.example.ui.screens.FullNowPlayingOverlay
 import com.example.ui.screens.FullScreenLyricsOverlay
 import com.example.ui.screens.GoogleDriveSnapshotsSheet
 import com.example.ui.screens.LibraryScreen
+import com.example.ui.navigation.AppNavigationState
+import com.example.ui.navigation.MenuBadgeState
+import com.example.ui.navigation.MenuSection
+import com.example.ui.navigation.PureBitTab
+import com.example.ui.navigation.computeMenuBadgeState
+import com.example.ui.screens.MenuHubScreen
+import com.example.ui.screens.MenuSubScreenHeader
 import com.example.ui.screens.MiniPlayerBar
 import com.example.ui.screens.NowPlayingLibraryPlaylistSheet
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.QueueBottomSheet
-import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SignalPathBottomSheet
 import com.example.ui.screens.SourcesScreen
+import com.example.ui.screens.SystemDiagnosticsScreen
+import com.example.ui.screens.VaultBackupScreen
 import com.example.ui.screens.VaultRestoreCompleteDialog
 import com.example.ui.screens.VaultReviewSheet
 import com.example.ui.screens.VaultTrackManageDialog
@@ -102,15 +113,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 enum class PureBitDestination(
-    val route: String,
+    val tab: PureBitTab,
     val labelRes: Int,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    LIBRARY("library", R.string.nav_library, Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
-    SOURCES("sources", R.string.nav_sources, Icons.Filled.CloudQueue, Icons.Outlined.CloudQueue),
-    DOWNLOADS("downloads", R.string.nav_downloads, Icons.Filled.DownloadForOffline, Icons.Outlined.DownloadForOffline),
-    SETTINGS("settings", R.string.nav_settings, Icons.Filled.GraphicEq, Icons.Outlined.GraphicEq)
+    LIBRARY(PureBitTab.LIBRARY, R.string.nav_library, Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
+    MENU(PureBitTab.MENU, R.string.nav_menu, Icons.Filled.GridView, Icons.Outlined.GridView);
+
+    val route: String get() = tab.route
 }
 
 class MainActivity : ComponentActivity() {
@@ -191,7 +202,14 @@ fun PureBitAppShell(
     val crashReports by viewModel.crashReports.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
-    var activeTab by rememberSaveable { mutableStateOf(PureBitDestination.LIBRARY) }
+    var activeTab by rememberSaveable { mutableStateOf(PureBitTab.LIBRARY) }
+    var activeMenuSection by rememberSaveable { mutableStateOf(MenuSection.ROOT) }
+    val navState = AppNavigationState(activeTab = activeTab, activeMenuSection = activeMenuSection)
+    val applyNavState: (AppNavigationState) -> Unit = { updated ->
+        activeTab = updated.activeTab
+        activeMenuSection = updated.activeMenuSection
+    }
+
     var showSystemHealthModal by rememberSaveable { mutableStateOf(false) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var showFullScreenLyrics by rememberSaveable { mutableStateOf(false) }
@@ -207,6 +225,27 @@ fun PureBitAppShell(
         downloads.count {
             it.download.status == DownloadStatus.DOWNLOADING || it.download.status == DownloadStatus.QUEUED
         }
+    }
+    val completedDownloadCount = remember(downloads) {
+        downloads.count { it.download.status == DownloadStatus.COMPLETED }
+    }
+    val menuBadgeState = remember(
+        activeDownloadCount,
+        vaultSummary.reviewNeededCount,
+        crashReports.size,
+        systemHealth.notificationsGranted,
+        systemHealth.batteryUnrestricted
+    ) {
+        computeMenuBadgeState(
+            activeDownloadCount = activeDownloadCount,
+            vaultReviewCount = vaultSummary.reviewNeededCount,
+            crashReportCount = crashReports.size,
+            needsHealthAttention = !systemHealth.notificationsGranted || !systemHealth.batteryUnrestricted
+        )
+    }
+
+    BackHandler(enabled = navState.canNavigateBackInMenu) {
+        applyNavState(navState.navigateBackInMenu())
     }
 
     // Refresh permissions, battery optimization status, attached USB DAC, and crash reports on resume
@@ -363,29 +402,17 @@ fun PureBitAppShell(
                             windowInsets = WindowInsets(0, 0, 0, 0)
                         ) {
                             PureBitDestination.entries.forEach { dest ->
-                                val selected = activeTab == dest
+                                val selected = activeTab == dest.tab
                                 NavigationBarItem(
                                     selected = selected,
-                                    onClick = { activeTab = dest },
+                                    onClick = { applyNavState(navState.selectTab(dest.tab)) },
                                     modifier = Modifier.testTag("nav_${dest.route}"),
                                     icon = {
-                                        if (dest == PureBitDestination.DOWNLOADS && activeDownloadCount > 0) {
-                                            BadgedBox(
-                                                badge = {
-                                                    Badge { Text(activeDownloadCount.toString()) }
-                                                }
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                    contentDescription = stringResource(dest.labelRes)
-                                                )
-                                            }
-                                        } else {
-                                            Icon(
-                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                contentDescription = stringResource(dest.labelRes)
-                                            )
-                                        }
+                                        DestinationNavIcon(
+                                            dest = dest,
+                                            selected = selected,
+                                            menuBadgeState = menuBadgeState
+                                        )
                                     },
                                     label = {
                                         Text(
@@ -419,27 +446,41 @@ fun PureBitAppShell(
                         modifier = Modifier.navigationBarsPadding()
                     ) {
                         PureBitDestination.entries.forEach { dest ->
-                            val selected = activeTab == dest
+                            val selected = activeTab == dest.tab
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = { activeTab = dest },
+                                onClick = { applyNavState(navState.selectTab(dest.tab)) },
                                 modifier = Modifier.testTag("rail_${dest.route}"),
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = stringResource(dest.labelRes)
+                                    DestinationNavIcon(
+                                        dest = dest,
+                                        selected = selected,
+                                        menuBadgeState = menuBadgeState
                                     )
                                 },
-                                label = { Text(stringResource(dest.labelRes)) }
+                                label = {
+                                    Text(
+                                        text = stringResource(dest.labelRes),
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             )
                         }
                     }
+                    VerticalDivider(color = ext.hairlineBorder)
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
                     Box(modifier = Modifier.weight(1f)) {
                         when (activeTab) {
-                            PureBitDestination.LIBRARY -> LibraryScreen(
+                            PureBitTab.LIBRARY -> LibraryScreen(
                                 viewModel = viewModel,
                                 workspaceMode = settings.workspaceMode,
                                 allTracks = allTracks,
@@ -456,57 +497,154 @@ fun PureBitAppShell(
                                 signalPath = signalPath,
                                 scanProgress = scanProgress,
                                 onWorkspaceModeChange = { viewModel.setWorkspaceMode(it) },
-                                onOpenSources = { activeTab = PureBitDestination.SOURCES },
-                                onOpenSignalPath = { showSignalPathSheet = true },
-                                onOpenVaultReview = { showVaultReviewSheet = true },
-                                bottomContentPadding = contentBottomPadding
-                            )
-
-                            PureBitDestination.SOURCES -> SourcesScreen(
-                                viewModel = viewModel,
-                                sources = sources,
-                                scanProgress = scanProgress,
-                                webDavBrowser = webDavBrowser,
-                                vaultStats = vaultStats,
-                                vaultBackupUi = vaultBackupUi,
-                                googleDriveUi = googleDriveUi,
-                                lastVaultBackupAt = settings.lastVaultBackupAt,
-                                lastVaultBackupLabel = settings.lastVaultBackupLabel,
-                                onPickLocalFolder = { folderPickerLauncher.launch(null) },
-                                onExportVaultFile = launchVaultExport,
-                                onRestoreVaultFile = launchVaultRestore,
-                                bottomContentPadding = contentBottomPadding
-                            )
-
-                            PureBitDestination.DOWNLOADS -> DownloadsScreen(
-                                viewModel = viewModel,
-                                downloads = downloads,
-                                offlineStorageBytes = offlineStorageBytes,
-                                bottomContentPadding = contentBottomPadding
-                            )
-
-                            PureBitDestination.SETTINGS -> SettingsScreen(
-                                viewModel = viewModel,
-                                settings = settings,
-                                signalPath = signalPath,
-                                health = systemHealth,
-                                totalTracks = allTracks.size,
-                                vaultStats = vaultStats,
-                                vaultSummary = vaultSummary,
-                                vaultBackupUi = vaultBackupUi,
-                                googleDriveUi = googleDriveUi,
-                                crashReportCount = crashReports.size,
-                                onOpenSystemHealth = { showSystemHealthModal = true },
-                                onOpenSignalPath = { showSignalPathSheet = true },
-                                onOpenDiagnostics = {
-                                    viewModel.refreshCrashReports()
-                                    showDiagnosticsSheet = true
+                                onOpenSources = {
+                                    applyNavState(navState.openMenuSection(MenuSection.SOURCES))
                                 },
+                                onOpenSignalPath = { showSignalPathSheet = true },
                                 onOpenVaultReview = { showVaultReviewSheet = true },
-                                onExportVaultFile = launchVaultExport,
-                                onRestoreVaultFile = launchVaultRestore,
                                 bottomContentPadding = contentBottomPadding
                             )
+
+                            PureBitTab.MENU -> AnimatedContent(
+                                targetState = activeMenuSection,
+                                modifier = Modifier.fillMaxSize(),
+                                transitionSpec = {
+                                    when {
+                                        initialState == MenuSection.ROOT && targetState != MenuSection.ROOT -> {
+                                            (slideInHorizontally(tween(220)) { it / 7 } + fadeIn(tween(200))) togetherWith
+                                                (slideOutHorizontally(tween(180)) { -it / 14 } + fadeOut(tween(150)))
+                                        }
+                                        initialState != MenuSection.ROOT && targetState == MenuSection.ROOT -> {
+                                            (slideInHorizontally(tween(220)) { -it / 14 } + fadeIn(tween(200))) togetherWith
+                                                (slideOutHorizontally(tween(180)) { it / 7 } + fadeOut(tween(150)))
+                                        }
+                                        else -> {
+                                            fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                                        }
+                                    }
+                                },
+                                label = "menu_section_transition"
+                            ) { section ->
+                                when (section) {
+                                    MenuSection.ROOT -> MenuHubScreen(
+                                        signalPath = signalPath,
+                                        settings = settings,
+                                        health = systemHealth,
+                                        scanProgress = scanProgress,
+                                        totalTracks = allTracks.size,
+                                        sourceCount = sources.size,
+                                        activeDownloadCount = activeDownloadCount,
+                                        completedDownloadCount = completedDownloadCount,
+                                        offlineStorageBytes = offlineStorageBytes,
+                                        vaultStats = vaultStats,
+                                        vaultSummary = vaultSummary,
+                                        googleDriveUi = googleDriveUi,
+                                        crashReportCount = crashReports.size,
+                                        onOpenSection = { target ->
+                                            applyNavState(navState.openMenuSection(target))
+                                        },
+                                        onOpenSignalPath = { showSignalPathSheet = true },
+                                        onQuickRescanAll = { viewModel.rescanAllSources() },
+                                        bottomContentPadding = contentBottomPadding
+                                    )
+
+                                    MenuSection.SOURCES -> Column(modifier = Modifier.fillMaxSize()) {
+                                        MenuSubScreenHeader(
+                                            eyebrow = stringResource(R.string.menu_sub_sources_eyebrow),
+                                            title = stringResource(R.string.nav_sources),
+                                            onBack = { applyNavState(navState.navigateBackInMenu()) }
+                                        )
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            SourcesScreen(
+                                                viewModel = viewModel,
+                                                sources = sources,
+                                                scanProgress = scanProgress,
+                                                webDavBrowser = webDavBrowser,
+                                                onPickLocalFolder = { folderPickerLauncher.launch(null) },
+                                                bottomContentPadding = contentBottomPadding
+                                            )
+                                        }
+                                    }
+
+                                    MenuSection.DOWNLOADS -> Column(modifier = Modifier.fillMaxSize()) {
+                                        MenuSubScreenHeader(
+                                            eyebrow = stringResource(R.string.menu_sub_downloads_eyebrow),
+                                            title = stringResource(R.string.nav_downloads),
+                                            onBack = { applyNavState(navState.navigateBackInMenu()) }
+                                        )
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            DownloadsScreen(
+                                                viewModel = viewModel,
+                                                downloads = downloads,
+                                                offlineStorageBytes = offlineStorageBytes,
+                                                bottomContentPadding = contentBottomPadding
+                                            )
+                                        }
+                                    }
+
+                                    MenuSection.AUDIO_ENGINE -> Column(modifier = Modifier.fillMaxSize()) {
+                                        MenuSubScreenHeader(
+                                            eyebrow = stringResource(R.string.menu_sub_audio_eyebrow),
+                                            title = stringResource(R.string.menu_sub_audio_title),
+                                            onBack = { applyNavState(navState.navigateBackInMenu()) }
+                                        )
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            AudioEngineScreen(
+                                                viewModel = viewModel,
+                                                settings = settings,
+                                                signalPath = signalPath,
+                                                onOpenSignalPath = { showSignalPathSheet = true },
+                                                bottomContentPadding = contentBottomPadding
+                                            )
+                                        }
+                                    }
+
+                                    MenuSection.VAULT_BACKUP -> Column(modifier = Modifier.fillMaxSize()) {
+                                        MenuSubScreenHeader(
+                                            eyebrow = stringResource(R.string.menu_sub_vault_eyebrow),
+                                            title = stringResource(R.string.menu_sub_vault_title),
+                                            onBack = { applyNavState(navState.navigateBackInMenu()) }
+                                        )
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            VaultBackupScreen(
+                                                viewModel = viewModel,
+                                                settings = settings,
+                                                vaultStats = vaultStats,
+                                                vaultSummary = vaultSummary,
+                                                vaultBackupUi = vaultBackupUi,
+                                                googleDriveUi = googleDriveUi,
+                                                onOpenVaultReview = { showVaultReviewSheet = true },
+                                                onExportVaultFile = launchVaultExport,
+                                                onRestoreVaultFile = launchVaultRestore,
+                                                bottomContentPadding = contentBottomPadding
+                                            )
+                                        }
+                                    }
+
+                                    MenuSection.SYSTEM_DIAGNOSTICS -> Column(modifier = Modifier.fillMaxSize()) {
+                                        MenuSubScreenHeader(
+                                            eyebrow = stringResource(R.string.menu_sub_system_eyebrow),
+                                            title = stringResource(R.string.menu_sub_system_title),
+                                            onBack = { applyNavState(navState.navigateBackInMenu()) }
+                                        )
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            SystemDiagnosticsScreen(
+                                                health = systemHealth,
+                                                scanProgress = scanProgress,
+                                                totalTracks = allTracks.size,
+                                                crashReportCount = crashReports.size,
+                                                onOpenSystemHealth = { showSystemHealthModal = true },
+                                                onOpenDiagnostics = {
+                                                    viewModel.refreshCrashReports()
+                                                    showDiagnosticsSheet = true
+                                                },
+                                                onRescanAllSources = { viewModel.rescanAllSources() },
+                                                bottomContentPadding = contentBottomPadding
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -728,7 +866,7 @@ fun PureBitAppShell(
                 onSwitchToVaultMode = {
                     viewModel.dismissVaultRestoreResult()
                     viewModel.setWorkspaceMode(LibraryWorkspaceMode.VAULT_ONLY)
-                    activeTab = PureBitDestination.LIBRARY
+                    applyNavState(navState.resetToLibrary())
                 },
                 onOpenReviewSheet = {
                     viewModel.dismissVaultRestoreResult()
@@ -834,3 +972,46 @@ fun PureBitAppShell(
         }
     }
 }
+
+@Composable
+private fun DestinationNavIcon(
+    dest: PureBitDestination,
+    selected: Boolean,
+    menuBadgeState: MenuBadgeState
+) {
+    val ext = LocalPureBitColors.current
+    val iconVector = if (selected) dest.selectedIcon else dest.unselectedIcon
+    val label = stringResource(dest.labelRes)
+
+    if (dest.tab == PureBitTab.MENU && menuBadgeState !is MenuBadgeState.None) {
+        BadgedBox(
+            badge = {
+                when (menuBadgeState) {
+                    is MenuBadgeState.ActiveDownloads -> Badge(
+                        containerColor = ext.verifiedEmerald,
+                        contentColor = MaterialTheme.colorScheme.onSecondary
+                    ) {
+                        Text(menuBadgeState.count.toString())
+                    }
+
+                    MenuBadgeState.AttentionDot -> Badge(
+                        containerColor = ext.hiResGold
+                    )
+
+                    MenuBadgeState.None -> Unit
+                }
+            }
+        ) {
+            Icon(
+                imageVector = iconVector,
+                contentDescription = label
+            )
+        }
+    } else {
+        Icon(
+            imageVector = iconVector,
+            contentDescription = label
+        )
+    }
+}
+

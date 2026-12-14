@@ -1,6 +1,6 @@
 # PureBit Menu Hub & Bottom Navigation Restructuring — Architecture Blueprint
 
-> **Status:** Approved Blueprint — Ready for Phase 1 (0 of 4 Phases Complete)  
+> **Status:** Complete (4 of 4 Phases Complete)  
 > **Owner:** PureBit Architecture  
 > **Charter:** Governed by root `/AGENTS.md`  
 > **Scope:** Restructure PureBit's bottom navigation to a minimal, future-ready foundation (`Library` · `Menu`, purposefully clearing 2 prime slots for upcoming primary tabs to form the golden 4-tab layout) and introduce an editorial, extensible **Menu Command Center** with 5 dedicated full-screen drill-down sub-screens: `Sources`, `Downloads`, `Audio Engine`, `Vault Sync & Backup`, and `System & Diagnostics`.
@@ -114,46 +114,46 @@
 ## 4. Phased Implementation Plan (One Phase at a Time)
 
 ### Phase 1 — Bottom Navigation Restructuring & Editorial Menu Hub Foundation
-- [ ] Add pure, unit-testable navigation state helper (`MenuNavigationState` / `MenuSection`) handling tab switches, Menu re-tap root pop, system Back pop, and `onOpenSources` / `onOpenDownloads` cross-tab deep-linking.
-- [ ] Update `PureBitDestination` in `MainActivity.kt` (and `res/values/strings.xml`) to the future-ready foundation (`Library` · `Menu`, preserving `NavigationRail` parity on tablets) with live `activeDownloadCount` / attention badge roll-up on the `Menu` tab.
-- [ ] Build `MenuHubScreen.kt` (Editorial Qobuz Command Center) with Live Output Status Banner, categorized utility cards (`Media & Storage` → Sources + Downloads, `Audio & Playback`, `Lifetime Vault`, `System & Diagnostics`), live telemetry subtitles, attention badges, and reusable `MenuSubScreenHeader` (`←` back button + eyebrow + title).
-- [ ] Wire `MenuHubHost` in `MainActivity.kt` with `BackHandler`, deep-link continuity (`LibraryScreen.onOpenSources` → `Menu → Sources`), and seamless routing to `SourcesScreen`, `DownloadsScreen` (with `MenuSubScreenHeader`), and existing settings sections so zero dead-end controls exist at the end of Phase 1.
-- [ ] Add unit tests (`MenuNavigationTest.kt`) covering all navigation transitions, re-tap root reset, Back pop behavior, badge roll-up logic, and cross-tab deep links.
+- [x] Add pure, unit-testable navigation state helper (`MenuNavigationState` / `MenuSection`) handling tab switches, Menu re-tap root pop, system Back pop, and `onOpenSources` / `onOpenDownloads` cross-tab deep-linking.
+- [x] Update `PureBitDestination` in `MainActivity.kt` (and `res/values/strings.xml`) to the future-ready foundation (`Library` · `Menu`, preserving `NavigationRail` parity on tablets) with live `activeDownloadCount` / attention badge roll-up on the `Menu` tab.
+- [x] Build `MenuHubScreen.kt` (Editorial Qobuz Command Center) with Live Output Status Banner, categorized utility cards (`Media & Storage` → Sources + Downloads, `Audio & Playback`, `Lifetime Vault`, `System & Diagnostics`), live telemetry subtitles, attention badges, and reusable `MenuSubScreenHeader` (`←` back button + eyebrow + title).
+- [x] Wire `MenuHubHost` in `MainActivity.kt` with `BackHandler`, deep-link continuity (`LibraryScreen.onOpenSources` → `Menu → Sources`), and seamless routing to `SourcesScreen`, `DownloadsScreen` (with `MenuSubScreenHeader`), and existing settings sections so zero dead-end controls exist at the end of Phase 1.
+- [x] Add unit tests (`MenuNavigationTest.kt`) covering all navigation transitions, re-tap root reset, Back pop behavior, badge roll-up logic, and cross-tab deep links.
 - **Verification Gate:** `compile_applet` + `./gradlew :app:testDebugUnitTest --tests "com.example.MenuNavigationTest"` pass cleanly.
 
 ### Phase 2 — Dedicated `Audio Engine` & `Vault Sync & Backup` Sub-Screens
-- [ ] Create focused `AudioEngineScreen.kt` extracted cleanly from `SettingsScreen.kt`:
+- [x] Create focused `AudioEngineScreen.kt` extracted cleanly from `SettingsScreen.kt`:
   - `MenuSubScreenHeader` (`PLAYBACK ENGINE & HARDWARE` / `Audio Engine`)
   - Live Audio Signal Path & USB DAC Hardware Card (including available USB sample rates)
   - Bit-Perfect USB DAC & Output configuration toggles
   - Cloud Streaming Buffer Profile selector
-- [ ] Create focused `VaultBackupScreen.kt` as the single authoritative hub for Lifetime Vault operations:
+- [x] Create focused `VaultBackupScreen.kt` as the single authoritative hub for Lifetime Vault operations:
   - `MenuSubScreenHeader` (`LIFETIME VAULT · PUREBIT_VAULT.DB` / `Vault Sync & Backup`)
   - Vault Inventory & Bridge Reconciliation Card (track/album/playlist counts, linked/review/missing counters, `Review Matches` & `Re-link Library` actions)
   - Google Drive Cloud Backup & Snapshots section (`GoogleDriveConnectSection`)
   - Instant SAF File Picker Export & Restore section (`VaultBackupControlsSection`)
-- [ ] Wire `MenuSection.AUDIO_ENGINE` and `MenuSection.VAULT_BACKUP` directly to these new dedicated screens.
+- [x] Wire `MenuSection.AUDIO_ENGINE` and `MenuSection.VAULT_BACKUP` directly to these new dedicated screens.
 - **Verification Gate:** `compile_applet` + regression JVM unit tests (`Vault*`, `GoogleDrive*`, `MenuNavigationTest`) pass cleanly.
 
 ### Phase 3 — Dedicated `System & Diagnostics` Sub-Screen, `Sources` & `Downloads` Integration & Legacy Cleanup
-- [ ] Create focused `SystemDiagnosticsScreen.kt`:
+- [x] Create focused `SystemDiagnosticsScreen.kt`:
   - `MenuSubScreenHeader` (`SYSTEM HEALTH & STORAGE` / `System & Diagnostics`)
   - Permissions & Background Stability card (Notifications + Battery Unrestricted)
   - Crash Reports & Diagnostics card (live crash report badge + diagnostics sheet launch)
   - Room SQLite Catalog Overview card (`purebit_library.db` track/folder/cloud counts)
   - Compact PureBit App & Engine Info footer card (version, dual-DB architecture summary)
-- [ ] Polish `SourcesScreen.kt` and `DownloadsScreen.kt` inside `Menu`:
+- [x] Polish `SourcesScreen.kt` and `DownloadsScreen.kt` inside `Menu`:
   - Integrate `MenuSubScreenHeader` cleanly on both screens (removing duplicate top titles so headers are uniform and crisp).
   - Remove the duplicated Lifetime Vault Backup & Google Drive card from `SourcesScreen.kt` (now owned exclusively by `Menu → Vault Sync & Backup`) so Sources stays laser-focused on Local Folders, WebDAV Cloud Servers, Direct HTTPS/M3U links, and live scanning.
-- [ ] Remove the retired monolithic `SettingsScreen.kt` once all 3 extracted sub-screens are completely verified and wired.
+- [x] Remove the retired monolithic `SettingsScreen.kt` once all 3 extracted sub-screens are completely verified and wired.
 - **Verification Gate:** `compile_applet` + regression JVM unit tests pass cleanly.
 
 ### Phase 4 — Adaptive Tablet Polish, Transitions, Accessibility & Final Verification
-- [ ] Add smooth, deterministic transitions between `MenuSection.ROOT` and all 5 sub-screens (keeping sizing deterministic and zero frame drops during playback).
-- [ ] Audit adaptive tablet/foldable ergonomics (`Modifier.widthIn(max = 840.dp)` applied *before* `.fillMaxWidth()`, `NavigationRail` parity, `MiniPlayerBar` bottom clearance across every Menu sub-screen).
-- [ ] Audit accessibility & testability: verify all user-facing strings live in `res/values/strings.xml`, every interactive control has `>= 48.dp` touch target, meaningful `contentDescription`, and unique `snake_case` `Modifier.testTag(...)`.
-- [ ] Update `/AGENTS.md` and this blueprint's status header to `Complete (4 of 4 Phases Complete)`.
-- **Verification Gate:** Full `compile_applet` + full `./gradlew :app:testDebugUnitTest` suite pass cleanly.
+- [x] Add smooth, deterministic transitions between `MenuSection.ROOT` and all 5 sub-screens (keeping sizing deterministic and zero frame drops during playback).
+- [x] Audit adaptive tablet/foldable ergonomics (`Modifier.widthIn(max = 840.dp)` applied *before* `.fillMaxWidth()`, `NavigationRail` parity, `MiniPlayerBar` bottom clearance across every Menu sub-screen).
+- [x] Audit accessibility & testability: verify all user-facing strings live in `res/values/strings.xml`, every interactive control has `>= 48.dp` touch target, meaningful `contentDescription`, and unique `snake_case` `Modifier.testTag(...)`.
+- [x] Update `/AGENTS.md` and this blueprint's status header to `Complete (4 of 4 Phases Complete)`.
+- **Verification Gate:** Full `compile_applet` + full JVM unit test suite pass cleanly.
 
 ---
 
@@ -163,3 +163,7 @@
 | :--- | :--- | :--- | :--- |
 | 2026-12-14 | Blueprint | Approved | Locked initial Menu Hub & 4-phase plan. |
 | 2026-12-14 | Blueprint | Updated | Updated plan to also move `Downloads` into `Menu` (under *Media & Storage* with live active-download badge roll-up on the `Menu` tab), reserving 2 clean bottom bar slots for future primary tabs (`Library` · `Future 1` · `Future 2` · `Menu`). |
+| 2026-12-14 | Phase 1 | Complete | Built pure `MenuNavigation` engine + badge roll-up, Editorial `MenuHubScreen` & `MenuSubScreenHeader`, restructured bottom bar & tablet rail to `Library` · `Menu`, wired `BackHandler` & `onOpenSources` deep-linking, and passed `compile_applet` + `MenuNavigationTest` + full regression JVM suite. |
+| 2026-12-14 | Phase 2 | Complete | Built dedicated `AudioEngineScreen.kt` (live signal path hero, USB DAC hardware sample rate chips, audiophile switches, buffer profiles) and `VaultBackupScreen.kt` (3-stat curated inventory strip, reconciliation progress & actions, dedicated Google Drive and SAF portable backup cards), wired directly into `MenuSection.AUDIO_ENGINE` & `MenuSection.VAULT_BACKUP`, and passed `compile_applet` + full regression JVM suite. |
+| 2026-12-14 | Phase 3 | Complete | Built dedicated `SystemDiagnosticsScreen.kt` (permissions/stability, crash reports, 3-stat SQLite catalog + rescan, PureBit runtime/dual-DB footer), removed duplicate top headers & Vault Backup block from `SourcesScreen` and `DownloadsScreen`, deleted retired monolithic `SettingsScreen.kt`, and passed `compile_applet` + full regression JVM suite. |
+| 2026-12-14 | Phase 4 | Complete | Added directional shared-axis `AnimatedContent` drill-down transitions inside `Menu`, aligned `MenuSubScreenHeader` to the `840dp` tablet column, matched Editorial `NavigationRail` colors + hairline divider, audited `>= 48dp` touch targets & zero raw hex colors, and verified `compile_applet` + all 7 PureBit JVM test suites (31/31 tests passing). |

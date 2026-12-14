@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,12 +14,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Folder
@@ -58,11 +59,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.local.MediaSourceEntity
 import com.example.data.local.SourceType
-import com.example.data.vault.VaultStats
 import com.example.source.ScanProgress
-import com.example.ui.GoogleDriveUiState
 import com.example.ui.PureBitViewModel
-import com.example.ui.VaultBackupUiState
 import com.example.ui.WebDavBrowserState
 import com.example.ui.components.formatFileSize
 import com.example.ui.theme.LocalPureBitColors
@@ -75,50 +73,37 @@ fun SourcesScreen(
     sources: List<MediaSourceEntity>,
     scanProgress: ScanProgress,
     webDavBrowser: WebDavBrowserState,
-    vaultStats: VaultStats,
-    vaultBackupUi: VaultBackupUiState,
-    googleDriveUi: GoogleDriveUiState,
-    lastVaultBackupAt: Long,
-    lastVaultBackupLabel: String,
     onPickLocalFolder: () -> Unit,
-    onExportVaultFile: () -> Unit,
-    onRestoreVaultFile: () -> Unit,
     bottomContentPadding: Dp
 ) {
     val ext = LocalPureBitColors.current
     var showWebDavDialog by remember { mutableStateOf(false) }
     var showDirectUrlDialog by remember { mutableStateOf(false) }
 
-    LazyColumn(
+    Box(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = 14.dp,
-            bottom = bottomContentPadding
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentAlignment = Alignment.TopCenter
     ) {
-        item {
-            Column {
-                Text(
-                    text = "LOCAL & PERSONAL CLOUD",
-                    style = MonoSpecStyle,
-                    color = ext.hiResGold
-                )
-                Text(
-                    text = "Sources",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Spacer(modifier = Modifier.height(4.dp))
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxSize()
+                .testTag("sources_list"),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 14.dp,
+                bottom = bottomContentPadding
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
                 Text(
                     text = "Combine on-device lossless folders with raw FLAC/WAV streams from your own WebDAV server or HTTPS links.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-        }
 
         if (scanProgress.isScanning) {
             item {
@@ -179,73 +164,6 @@ fun SourcesScreen(
             }
         }
 
-        // Lifetime Vault Portable Backup & Restore Card (SAF — works with Google Drive app, Local, SD card)
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, ext.hiResGold.copy(alpha = 0.5f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("sources_vault_backup_card")
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.BookmarkAdded,
-                            contentDescription = null,
-                            tint = ext.hiResGold,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "LIFETIME VAULT BACKUP & RESTORE",
-                            style = MonoSpecStyle,
-                            color = ext.hiResGold
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "${vaultStats.trackCount} curated tracks · ${vaultStats.playlistCount} playlists in purebit_vault.db",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Export or restore your portable Vault file directly via Android's document picker (Google Drive app, local storage, or SD card). Restoring automatically re-links scattered folders.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    GoogleDriveConnectSection(
-                        driveUi = googleDriveUi,
-                        onConnect = { viewModel.connectGoogleDrive() },
-                        onBackupNow = { viewModel.backupVaultToGoogleDrive() },
-                        onOpenSnapshots = { viewModel.openGoogleDriveSnapshots() },
-                        onDisconnect = { viewModel.disconnectGoogleDrive() },
-                        onDismissError = { viewModel.clearGoogleDriveError() }
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    HorizontalDivider(color = ext.hairlineBorder)
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "INSTANT FILE PICKER · LOCAL / SD / DRIVE APP",
-                        style = MonoSpecStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    VaultBackupControlsSection(
-                        backupUi = vaultBackupUi,
-                        lastBackupAt = lastVaultBackupAt,
-                        lastBackupLabel = lastVaultBackupLabel,
-                        onExportVaultFile = onExportVaultFile,
-                        onRestoreVaultFile = onRestoreVaultFile
-                    )
-                }
-            }
-        }
-
         item {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -280,6 +198,7 @@ fun SourcesScreen(
                     onDelete = { viewModel.deleteSource(source) }
                 )
             }
+        }
         }
     }
 
