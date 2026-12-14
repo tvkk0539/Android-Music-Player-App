@@ -13,7 +13,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -383,12 +382,11 @@ fun FullNowPlayingOverlay(
             // Dedicated Action & Passive Status Row:
             // Left = Cloud Download / Offline slot | Center = Lyrics Pill | Right = Vault + Fav badges + 3-dot Menu
             val showLeftCloudSlot = track.sourceType == TrackOrigin.CLOUD
-            BoxWithConstraints(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
             ) {
-                val useCompactVaultBadge = showLeftCloudSlot && maxWidth < 310.dp
 
                 // Left Slot: Cloud Download action / Offline Ready badge
                 if (showLeftCloudSlot) {
@@ -517,48 +515,21 @@ fun FullNowPlayingOverlay(
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     if (isInVault) {
-                        if (useCompactVaultBadge) {
-                            Surface(
-                                color = ext.hiResGoldContainer,
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, ext.hiResGold.copy(alpha = 0.55f)),
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .testTag("now_playing_vault_badge")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Filled.BookmarkAdded,
-                                        contentDescription = stringResource(R.string.cd_in_vault),
-                                        tint = ext.hiResGold,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            }
-                        } else {
-                            Surface(
-                                color = ext.hiResGoldContainer,
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, ext.hiResGold.copy(alpha = 0.55f)),
-                                modifier = Modifier.testTag("now_playing_vault_badge")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.BookmarkAdded,
-                                        contentDescription = stringResource(R.string.cd_in_vault),
-                                        tint = ext.hiResGold,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = "VAULT",
-                                        style = MonoSpecStyle,
-                                        color = ext.hiResGold
-                                    )
-                                }
+                        Surface(
+                            color = ext.hiResGoldContainer,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, ext.hiResGold.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .size(26.dp)
+                                .testTag("now_playing_vault_badge")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.BookmarkAdded,
+                                    contentDescription = stringResource(R.string.cd_in_vault),
+                                    tint = ext.hiResGold,
+                                    modifier = Modifier.size(14.dp)
+                                )
                             }
                         }
                     }
