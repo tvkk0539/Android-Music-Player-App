@@ -1,9 +1,12 @@
 package com.example
 
+import com.example.audio.PlaybackService
 import com.example.data.local.MediaSourceEntity
 import com.example.data.local.SourceType
 import com.example.data.local.TrackEntity
 import com.example.data.local.TrackOrigin
+import com.example.source.opensubsonic.NeonForensicsMetadata
+import com.example.source.opensubsonic.OpenSubsonicDownloadResolver
 import com.example.source.opensubsonic.OpenSubsonicSong
 import com.example.source.opensubsonic.OpenSubsonicTrackMapper
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -168,5 +171,145 @@ class OpenSubsonicSyncMapperTest {
         )
         assertEquals("M4A", aacCodec)
         assertFalse(aacLossless)
+    }
+
+    @Test
+    fun `mapSongToTrackEntity classifies Apple E-AC-3 m4a as non-lossless E-AC-3 instead of ALAC`() {
+        val eac3Song = OpenSubsonicSong(
+            id = "4d34f285-0140-43b9-bbde-b8d55dbc99f4",
+            title = "Dethadi Dethadi",
+            album = "Dookudu (Original Motion Picture Soundtrack) [Apple · E-AC-3]",
+            artist = "S.S. Thaman",
+            contentType = "audio/mp4",
+            suffix = "m4a",
+            bitRateKbps = 810,
+            bitDepth = 16,
+            sampleRateHz = 48_000,
+            channelCount = 2,
+            path = "S.S. Thaman/Dookudu (Original Motion Picture Soundtrack) [Apple · E-AC-3]/1-01 Dethadi Dethadi.m4a",
+            neonForensics = NeonForensicsMetadata(
+                qualityBadge = "🔊 E-AC-3 (2-Channel Surround)"
+            )
+        )
+
+        val entity = OpenSubsonicTrackMapper.mapSongToTrackEntity(
+            source = testSource,
+            song = eac3Song,
+            prior = null,
+            nowMs = 1_750_000_000_000L
+        )
+
+        assertEquals("E-AC-3", entity.codec)
+        assertFalse(entity.isLossless)
+        assertFalse(entity.isHiRes)
+        assertEquals(48_000, entity.sampleRateHz)
+        assertEquals(810, entity.bitrateKbps)
+    }
+
+    @Test
+    fun `mapSongToTrackEntity keeps genuine Apple ALAC m4a lossless and avoids Atmos false positives`() {
+        val alacSong = OpenSubsonicSong(
+            id = "apple-alac-1",
+            title = "One More Time",
+            album = "Discovery [Apple · 24B/44.1kHz ALAC]",
+            artist = "Daft Punk",
+            contentType = "audio/mp4",
+            suffix = "m4a",
+            bitRateKbps = 1600,
+            bitDepth = 24,
+            sampleRateHz = 44_100,
+            channelCount = 2,
+            path = "Daft Punk/Discovery [Apple · 24B/44.1kHz ALAC]/01 One More Time.m4a"
+        )
+        val alacEntity = OpenSubsonicTrackMapper.mapSongToTrackEntity(
+            source = testSource,
+            song = alacSong
+        )
+        assertEquals("ALAC", alacEntity.codec)
+        assertTrue(alacEntity.isLossless)
+        assertTrue(alacEntity.isHiRes)
+
+        // Word-boundary safety: album titled "Atmosphere" in ALAC/FLAC must not trigger Atmos E-AC-3
+        val (atmosphereAlac, atmosphereAlacLossless) = OpenSubsonicTrackMapper.inferCodecAndLossless(
+            suffix = "m4a",
+            contentType = "audio/mp4",
+            bitDepth = 16,
+            bitRateKbps = 900,
+            qualityHint = "Atmosphere"
+        )
+        assertEquals("ALAC", atmosphereAlac)
+        assertTrue(atmosphereAlacLossless)
+
+        // Explicit Dolby Atmos / AC-3 / AAC m4a tracks stay non-lossless
+        val (atmosCodec, atmosLossless) = OpenSubsonicTrackMapper.inferCodecAndLossless(
+            suffix = "m4a",
+            contentType = "audio/mp4",
+            bitDepth = 16,
+            bitRateKbps = 768,
+            qualityHint = "Midnights [Apple · Dolby Atmos]"
+        )
+        assertEquals("E-AC-3", atmosCodec)
+        assertFalse(atmosLossless)
+
+        val (ac3Codec, ac3Lossless) = OpenSubsonicTrackMapper.inferCodecAndLossless(
+            suffix = "m4a",
+            contentType = "audio/mp4",
+            bitDepth = 16,
+            bitRateKbps = 640,
+            qualityHint = "Soundtrack [Apple · AC-3]"
+        )
+        assertEquals("AC-3", ac3Codec)
+        assertFalse(ac3Lossless)
+
+        val (explicitAac, explicitAacLossless) = OpenSubsonicTrackMapper.inferCodecAndLossless(
+            suffix = "m4a",
+            contentType = "audio/mp4",
+            bitDepth = 16,
+            bitRateKbps = 256,
+            qualityHint = "Single [Apple · AAC]"
+        )
+        assertEquals("AAC", explicitAac)
+        assertFalse(explicitAacLossless)
+    }
+
+    @Test
+    fun `OpenSubsonicDownloadResolver resolves E-AC-3 and AC-3 to safe m4a extension`() {
+        val eac3TrackNoExt = TrackEntity(
+            id = "tr-eac3",
+            sourceId = testSource.id,
+            sourceType = TrackOrigin.CLOUD,
+            streamUri = "https://music.studio.local:4533/navidrome/rest/stream?id=tr-eac3&format=raw",
+            relativePath = "S.S. Thaman/Dookudu/01 Dethadi Dethadi",
+            title = "Dethadi Dethadi",
+            artist = "S.S. Thaman",
+            album = "Dookudu [Apple · E-AC-3]",
+            codec = "E-AC-3",
+            isLossless = false,
+            isHiRes = false
+        )
+        assertEquals("m4a", OpenSubsonicDownloadResolver.resolveSafeFileExtension(eac3TrackNoExt))
+        assertEquals(
+            "m4a",
+            OpenSubsonicDownloadResolver.resolveSafeFileExtension(
+                track = eac3TrackNoExt.copy(codec = "AC-3"),
+                contentTypeHeader = "audio/ac3"
+            )
+        )
+    }
+
+    @Test
+    fun `PlaybackService normalizes E-AC-3 and AC-3 MIME types and prevents lossless flip`() {
+        assertEquals("E-AC-3", PlaybackService.normalizeMimeToCodec("audio/eac3"))
+        assertEquals("E-AC-3", PlaybackService.normalizeMimeToCodec("audio/eac3-joc"))
+        assertEquals("E-AC-3", PlaybackService.normalizeMimeToCodec("audio/ec-3"))
+        assertEquals("AC-3", PlaybackService.normalizeMimeToCodec("audio/ac3"))
+        assertEquals("FLAC", PlaybackService.normalizeMimeToCodec("audio/flac"))
+        assertEquals("ALAC", PlaybackService.normalizeMimeToCodec("audio/alac"))
+
+        assertFalse(PlaybackService.resolveLosslessFlag(existingIsLossless = true, displayCodec = "E-AC-3"))
+        assertFalse(PlaybackService.resolveLosslessFlag(existingIsLossless = false, displayCodec = "EAC3"))
+        assertFalse(PlaybackService.resolveLosslessFlag(existingIsLossless = true, displayCodec = "AC-3"))
+        assertTrue(PlaybackService.resolveLosslessFlag(existingIsLossless = false, displayCodec = "FLAC"))
+        assertTrue(PlaybackService.resolveLosslessFlag(existingIsLossless = false, displayCodec = "ALAC"))
     }
 }

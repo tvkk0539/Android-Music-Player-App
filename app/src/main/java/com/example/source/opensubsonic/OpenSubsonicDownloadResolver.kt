@@ -120,7 +120,8 @@ object OpenSubsonicDownloadResolver {
             mime.contains("flac") -> "flac"
             mime.contains("wav") || mime.contains("wave") -> "wav"
             mime.contains("aiff") || mime.contains("aif") -> "aiff"
-            mime.contains("alac") || mime.contains("mp4") -> "m4a"
+            mime.contains("alac") || mime.contains("mp4") ||
+                mime.contains("eac3") || mime.contains("ec-3") || mime.contains("ac3") -> "m4a"
             mime.contains("wavpack") -> "wv"
             mime.contains("dsf") || mime.contains("dsd") -> "dsf"
             mime.contains("opus") -> "opus"
@@ -136,7 +137,7 @@ object OpenSubsonicDownloadResolver {
             "FLAC" -> "flac"
             "WAV", "WAVE" -> "wav"
             "AIFF", "AIF" -> "aiff"
-            "ALAC", "M4A" -> "m4a"
+            "ALAC", "M4A", "E-AC-3", "EAC3", "AC-3", "AC3" -> "m4a"
             "WAVPACK", "WV" -> "wv"
             "APE" -> "ape"
             "DSD", "DSF" -> "dsf"

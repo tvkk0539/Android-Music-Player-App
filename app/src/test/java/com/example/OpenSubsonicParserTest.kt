@@ -5,6 +5,7 @@ import com.example.source.opensubsonic.OpenSubsonicJsonParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -111,6 +112,52 @@ class OpenSubsonicParserTest {
         assertEquals("flac", song.suffix)
         assertEquals(562_000L, song.durationMs)
         assertEquals("mf-tr-1", song.coverArtId)
+        assertNull(song.neonForensics)
+    }
+
+    @Test
+    fun parseAlbumSongsExtractsNeonForensicsQualityBadgeForAppleEac3() {
+        val eac3Json = """
+            {
+              "subsonic-response": {
+                "status": "ok",
+                "version": "1.16.1",
+                "album": {
+                  "id": "al-dookudu-eac3",
+                  "name": "Dookudu (Original Motion Picture Soundtrack) [Apple · E-AC-3]",
+                  "artist": "S.S. Thaman",
+                  "song": [
+                    {
+                      "id": "4d34f285-0140-43b9-bbde-b8d55dbc99f4",
+                      "title": "Dethadi Dethadi",
+                      "album": "Dookudu (Original Motion Picture Soundtrack) [Apple · E-AC-3]",
+                      "artist": "S.S. Thaman",
+                      "contentType": "audio/mp4",
+                      "suffix": "m4a",
+                      "bitRate": 810,
+                      "bitDepth": 16,
+                      "samplingRate": 48000,
+                      "channelCount": 2,
+                      "path": "S.S. Thaman/Dookudu (Original Motion Picture Soundtrack) [Apple · E-AC-3]/1-01 Dethadi Dethadi.m4a",
+                      "neonForensics": {
+                        "qualityBadge": "🔊 E-AC-3 (2-Channel Surround)"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+
+        val songs = OpenSubsonicJsonParser.parseAlbumSongs(eac3Json)
+        assertEquals(1, songs.size)
+        val song = songs.first()
+        val forensics = song.neonForensics
+        assertNotNull(forensics)
+        assertTrue(forensics!!.hasAnyValue)
+        assertEquals("🔊 E-AC-3 (2-Channel Surround)", forensics.qualityBadge)
+        assertNull(forensics.masteringGrade)
+        assertNull(forensics.drScore)
     }
 
     @Test

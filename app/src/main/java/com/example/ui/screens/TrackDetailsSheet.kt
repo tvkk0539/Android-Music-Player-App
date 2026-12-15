@@ -180,7 +180,8 @@ fun TrackDetailsBottomSheet(
     val deliveryLabel = when {
         playback.playingFromOfflineCache -> "Playing from Offline Cache"
         current.isOfflineReady -> "Downloaded Offline"
-        isOpenSubsonic -> "Streaming Raw Lossless (format=raw)"
+        isOpenSubsonic && track.isLossless -> "Streaming Raw Lossless (format=raw)"
+        isOpenSubsonic -> "Streaming Original File (format=raw)"
         track.sourceType == TrackOrigin.CLOUD -> "Streaming Over Network"
         else -> "Direct On-Device Read"
     }

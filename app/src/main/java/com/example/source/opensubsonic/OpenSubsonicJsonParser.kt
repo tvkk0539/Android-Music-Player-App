@@ -395,7 +395,8 @@ object OpenSubsonicJsonParser {
             truePeakDbtp = optFiniteDouble(obj, "truePeakDbtp"),
             transcodeVerdict = optNonBlankString(obj, "transcodeVerdict"),
             authenticityBadge = optNonBlankString(obj, "authenticityBadge"),
-            nyquistKhz = optFiniteDouble(obj, "nyquistKhz")
+            nyquistKhz = optFiniteDouble(obj, "nyquistKhz"),
+            qualityBadge = optNonBlankString(obj, "qualityBadge")
         )
         return if (forensics.hasAnyValue) forensics else null
     }

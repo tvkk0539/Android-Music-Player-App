@@ -140,17 +140,26 @@ class PlaybackService : MediaSessionService() {
                             bitPerfectPreference = latestSettings.bitPerfectUsbEnabled
                         )
 
-                        // Enrich cloud or previously unprobed tracks in Room with exact decoded audio specs
-                        if (!trackId.isNullOrBlank() && sampleRate > 0 && existing != null &&
-                            (existing.sampleRateHz == 0 || existing.bitDepth == 0)
-                        ) {
-                            val isLossless = existing.isLossless || displayCodec in setOf("FLAC", "WAV", "ALAC", "PCM", "AIFF")
+                        // Enrich cloud or previously unprobed tracks in Room with exact decoded audio specs,
+                        // and self-heal any previously misclassified Dolby E-AC-3/AC-3 rows.
+                        val isDolbyLossy = isDolbyLossyCodec(displayCodec)
+                        val needsTechnicalUpdate = existing != null && (
+                            (sampleRate > 0 && (existing.sampleRateHz == 0 || existing.bitDepth == 0)) ||
+                                (isDolbyLossy && (existing.isLossless || existing.isHiRes || !existing.codec.equals(displayCodec, ignoreCase = true)))
+                            )
+                        if (!trackId.isNullOrBlank() && existing != null && needsTechnicalUpdate) {
+                            val isLossless = resolveLosslessFlag(existing.isLossless, displayCodec)
+                            val effectiveSampleRate = if (sampleRate > 0) sampleRate else existing.sampleRateHz
                             val effectiveBitDepth = if (existing.bitDepth > 0) existing.bitDepth else bitDepth
-                            val isHiRes = isLossless && (effectiveBitDepth >= 24 || sampleRate > 48_000)
+                            val isHiRes = isLossless && (effectiveBitDepth >= 24 || effectiveSampleRate > 48_000)
+                            val resolvedCodec = when {
+                                existing.codec == "AUDIO" || isDolbyLossy -> displayCodec
+                                else -> existing.codec
+                            }
                             app.repository.updateTrackTechnicalSpecs(
                                 trackId = trackId,
-                                codec = if (existing.codec == "AUDIO") codecName else existing.codec,
-                                sampleRateHz = sampleRate,
+                                codec = resolvedCodec,
+                                sampleRateHz = effectiveSampleRate,
                                 bitDepth = effectiveBitDepth,
                                 bitrateKbps = if (existing.bitrateKbps > 0) existing.bitrateKbps else bitrateKbps,
                                 channels = channels,
@@ -219,19 +228,42 @@ class PlaybackService : MediaSessionService() {
         else -> 0
     }
 
-    private fun normalizeMimeToCodec(mime: String?): String = when {
-        mime == null -> "AUDIO"
-        mime.contains("flac", ignoreCase = true) -> "FLAC"
-        mime.contains("alac", ignoreCase = true) -> "ALAC"
-        mime.contains("raw", ignoreCase = true) || mime.contains("wav", ignoreCase = true) -> "WAV"
-        mime.contains("opus", ignoreCase = true) -> "OPUS"
-        mime.contains("vorbis", ignoreCase = true) -> "VORBIS"
-        mime.contains("mpeg", ignoreCase = true) -> "MP3"
-        mime.contains("mp4a", ignoreCase = true) || mime.contains("aac", ignoreCase = true) -> "AAC"
-        else -> mime.substringAfter('/').uppercase()
-    }
-
     private fun formatKhz(sampleRateHz: Int): String =
         if (sampleRateHz % 1000 == 0) "${sampleRateHz / 1000} kHz"
         else String.format("%.1f kHz", sampleRateHz / 1000.0)
+
+    companion object {
+        private val LOSSLESS_CODECS = setOf(
+            "FLAC", "WAV", "ALAC", "PCM", "AIFF", "WAVPACK", "APE", "DSD"
+        )
+        private val DOLBY_LOSSY_CODECS = setOf(
+            "E-AC-3", "EAC3", "AC-3", "AC3"
+        )
+        private val EXPLICIT_LOSSY_CODECS = DOLBY_LOSSY_CODECS + setOf(
+            "AAC", "MP3", "OPUS", "VORBIS"
+        )
+
+        internal fun normalizeMimeToCodec(mime: String?): String = when {
+            mime == null -> "AUDIO"
+            mime.contains("eac3", ignoreCase = true) || mime.contains("ec-3", ignoreCase = true) -> "E-AC-3"
+            mime.contains("ac3", ignoreCase = true) -> "AC-3"
+            mime.contains("flac", ignoreCase = true) -> "FLAC"
+            mime.contains("alac", ignoreCase = true) -> "ALAC"
+            mime.contains("raw", ignoreCase = true) || mime.contains("wav", ignoreCase = true) -> "WAV"
+            mime.contains("opus", ignoreCase = true) -> "OPUS"
+            mime.contains("vorbis", ignoreCase = true) -> "VORBIS"
+            mime.contains("mpeg", ignoreCase = true) -> "MP3"
+            mime.contains("mp4a", ignoreCase = true) || mime.contains("aac", ignoreCase = true) -> "AAC"
+            else -> mime.substringAfter('/').uppercase()
+        }
+
+        internal fun isDolbyLossyCodec(codec: String): Boolean =
+            codec.trim().uppercase() in DOLBY_LOSSY_CODECS
+
+        internal fun resolveLosslessFlag(existingIsLossless: Boolean, displayCodec: String): Boolean {
+            val normalized = displayCodec.trim().uppercase()
+            if (normalized in EXPLICIT_LOSSY_CODECS) return false
+            return existingIsLossless || normalized in LOSSLESS_CODECS
+        }
+    }
 }

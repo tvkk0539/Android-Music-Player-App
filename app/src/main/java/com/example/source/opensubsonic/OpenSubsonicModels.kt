@@ -100,7 +100,8 @@ data class NeonForensicsMetadata(
     val truePeakDbtp: Double? = null,
     val transcodeVerdict: String? = null,
     val authenticityBadge: String? = null,
-    val nyquistKhz: Double? = null
+    val nyquistKhz: Double? = null,
+    val qualityBadge: String? = null
 ) {
     val hasAnyValue: Boolean
         get() = !masteringGrade.isNullOrBlank() ||
@@ -109,7 +110,8 @@ data class NeonForensicsMetadata(
             truePeakDbtp != null ||
             !transcodeVerdict.isNullOrBlank() ||
             !authenticityBadge.isNullOrBlank() ||
-            nyquistKhz != null
+            nyquistKhz != null ||
+            !qualityBadge.isNullOrBlank()
 }
 
 /**

@@ -100,14 +100,51 @@ object OpenSubsonicTrackMapper {
         return LocalFolderScanner.sha256("$sourceId|os|$songId").take(24)
     }
 
+    private val EAC3_HINT_REGEX = Regex(
+        pattern = """\b(e-?ac-?3|ec-?3|atmos)\b|dolby\s+digital\s+plus""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val AC3_HINT_REGEX = Regex(
+        pattern = """\bac-?3\b""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val AAC_HINT_REGEX = Regex(
+        pattern = """\b(aac|he-?aac|aac-?lc)\b|mp4a\.40""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val ALAC_HINT_REGEX = Regex(
+        pattern = """\balac\b""",
+        option = RegexOption.IGNORE_CASE
+    )
+
     fun inferCodecAndLossless(
         suffix: String,
         contentType: String,
         bitDepth: Int = 0,
-        bitRateKbps: Int = 0
+        bitRateKbps: Int = 0,
+        qualityHint: String = ""
     ): Pair<String, Boolean> {
         val ext = suffix.trim().trimStart('.').lowercase(Locale.US)
         val mime = contentType.trim().lowercase(Locale.US)
+        val hint = qualityHint.trim()
+
+        val isExplicitAlac = mime.contains("alac") || ALAC_HINT_REGEX.containsMatchIn(hint)
+        val isEac3 = !isExplicitAlac && (
+            mime.contains("eac3") ||
+                mime.contains("e-ac-3") ||
+                mime.contains("ec-3") ||
+                EAC3_HINT_REGEX.containsMatchIn(hint)
+            )
+        val isAc3 = !isExplicitAlac && !isEac3 && (
+            mime.contains("ac3") ||
+                mime.contains("ac-3") ||
+                AC3_HINT_REGEX.containsMatchIn(hint)
+            )
+        val isExplicitAac = !isExplicitAlac && (
+            mime.contains("aac") ||
+                mime.contains("mp4a") ||
+                AAC_HINT_REGEX.containsMatchIn(hint)
+            )
 
         return when (ext) {
             "flac" -> "FLAC" to true
@@ -117,25 +154,33 @@ object OpenSubsonicTrackMapper {
             "wv" -> "WAVPACK" to true
             "ape" -> "APE" to true
             "dsf", "dff" -> "DSD" to true
-            "m4a", "mp4" -> {
-                val isAlac = mime.contains("alac") || bitDepth >= 16 || bitRateKbps >= 500
-                if (isAlac) "ALAC" to true else "M4A" to false
+            "eac3", "ec3" -> "E-AC-3" to false
+            "ac3" -> "AC-3" to false
+            "m4a", "mp4" -> when {
+                isEac3 -> "E-AC-3" to false
+                isAc3 -> "AC-3" to false
+                isExplicitAac -> "AAC" to false
+                isExplicitAlac || bitDepth >= 16 || bitRateKbps >= 500 -> "ALAC" to true
+                else -> "M4A" to false
             }
             "opus" -> "OPUS" to false
             "ogg", "oga" -> "VORBIS" to false
             "mp3" -> "MP3" to false
             "aac" -> "AAC" to false
             else -> when {
+                isEac3 -> "E-AC-3" to false
+                isAc3 -> "AC-3" to false
                 mime.contains("flac") -> "FLAC" to true
                 mime.contains("wav") || mime.contains("wave") -> "WAV" to true
                 mime.contains("aiff") || mime.contains("aif") -> "AIFF" to true
-                mime.contains("alac") -> "ALAC" to true
+                isExplicitAlac -> "ALAC" to true
                 mime.contains("wavpack") -> "WAVPACK" to true
                 mime.contains("dsd") || mime.contains("dsf") -> "DSD" to true
                 mime.contains("opus") -> "OPUS" to false
                 mime.contains("ogg") || mime.contains("vorbis") -> "VORBIS" to false
                 mime.contains("mpeg") || mime.contains("mp3") -> "MP3" to false
-                mime.contains("aac") || mime.contains("mp4") -> "M4A" to false
+                isExplicitAac -> "AAC" to false
+                mime.contains("mp4") -> "M4A" to false
                 else -> ext.uppercase(Locale.US).ifBlank { "AUDIO" } to false
             }
         }
@@ -192,11 +237,17 @@ object OpenSubsonicTrackMapper {
             else -> 0
         }
 
+        val qualityHint = listOfNotNull(
+            song.neonForensics?.qualityBadge,
+            song.album,
+            song.path
+        ).joinToString(" ")
         val (codec, isLossless) = inferCodecAndLossless(
             suffix = song.suffix,
             contentType = song.contentType,
             bitDepth = effectiveBitDepth,
-            bitRateKbps = effectiveBitrate
+            bitRateKbps = effectiveBitrate,
+            qualityHint = qualityHint
         )
         val isHiRes = isLossless && (effectiveBitDepth >= 24 || effectiveSampleRate > 48_000)
 
