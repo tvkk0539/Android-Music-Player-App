@@ -181,7 +181,7 @@ class PureBitApplication : Application(), ImageLoaderFactory {
                 vaultReplayGainIndexFlow
             ) { settings, playback, bitPerfectStatus, (byLocalId, bySignature) ->
                 val activeTrack = playback.currentTrack?.track
-                val vaultFallback = if (activeTrack != null && !activeTrack.hasReplayGain) {
+                val vaultFallback = if (activeTrack != null) {
                     byLocalId[activeTrack.id] ?: run {
                         val sig = TrackMetadataNormalizer.computeSignatureHash(
                             activeTrack.title,
@@ -205,7 +205,8 @@ class PureBitApplication : Application(), ImageLoaderFactory {
                     preampDb = settings.replayGainPreampDb,
                     preventClipping = settings.replayGainPreventClipping,
                     bitPerfectStatus = bitPerfectStatus,
-                    vaultFallback = vaultFallback
+                    vaultFallback = vaultFallback,
+                    neonPriority = settings.replayGainNeonPriority
                 )
             }
                 .distinctUntilChanged()

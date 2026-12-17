@@ -71,12 +71,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.audio.r128.PendingReplayGainAnalysisPrompt
 import com.example.data.local.DownloadStatus
 import com.example.data.local.TrackEntity
 import com.example.data.prefs.LibraryWorkspaceMode
 import com.example.diagnostics.CrashReport
 import com.example.diagnostics.CrashReportSharer
 import com.example.ui.PureBitViewModel
+import com.example.ui.components.ReplayGainAlbumWarningDialog
+import com.example.ui.components.ReplayGainOverwriteWarningDialog
 import com.example.ui.screens.ConfirmRemoveFavoriteDialog
 import com.example.ui.screens.AudioEngineScreen
 import com.example.ui.screens.ConfirmVaultRestoreDialog
@@ -200,6 +203,7 @@ fun PureBitAppShell(
     val vaultBackupUi by viewModel.vaultBackupUi.collectAsStateWithLifecycle()
     val vaultTrackManageState by viewModel.vaultTrackManageState.collectAsStateWithLifecycle()
     val pendingFavoriteRemoval by viewModel.pendingFavoriteRemoval.collectAsStateWithLifecycle()
+    val pendingReplayGainPrompt by viewModel.pendingReplayGainPrompt.collectAsStateWithLifecycle()
     val googleDriveUi by viewModel.googleDriveUi.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
     val replayGainAnalysisState by viewModel.replayGainAnalysisState.collectAsStateWithLifecycle()
@@ -709,6 +713,7 @@ fun PureBitAppShell(
                 isActiveFavorite = isActiveFavorite,
                 activeTrackSource = activeTrackSource,
                 matchedVaultTrack = matchedVaultTrack,
+                neonPriority = settings.replayGainNeonPriority,
                 replayGainAnalysisState = replayGainAnalysisState,
                 onAnalyzeTrackReplayGain = {
                     playback.currentTrack?.let { viewModel.analyzeTrackReplayGain(it) }
@@ -958,6 +963,25 @@ fun PureBitAppShell(
                 onConfirm = { viewModel.confirmRemoveFavorite() },
                 onDismiss = { viewModel.dismissRemoveFavorite() }
             )
+        }
+
+        when (val rgPrompt = pendingReplayGainPrompt) {
+            is PendingReplayGainAnalysisPrompt.SingleTrack -> {
+                ReplayGainOverwriteWarningDialog(
+                    prompt = rgPrompt,
+                    onConfirmAnalyzeAnyway = { viewModel.confirmPendingReplayGainSingleTrack() },
+                    onDismiss = { viewModel.dismissPendingReplayGainPrompt() }
+                )
+            }
+            is PendingReplayGainAnalysisPrompt.Album -> {
+                ReplayGainAlbumWarningDialog(
+                    prompt = rgPrompt,
+                    onAnalyzeMissingOnly = { viewModel.confirmPendingReplayGainMissingOnly() },
+                    onAnalyzeFullAlbum = { viewModel.confirmPendingReplayGainFullAlbum() },
+                    onDismiss = { viewModel.dismissPendingReplayGainPrompt() }
+                )
+            }
+            null -> Unit
         }
 
         // Automatic Post-Crash Recovery Prompt (shown once after an unexpected stop)

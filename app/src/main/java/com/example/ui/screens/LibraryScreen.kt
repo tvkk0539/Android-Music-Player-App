@@ -1103,6 +1103,7 @@ fun LibraryScreen(
         val playbackSnapshot by viewModel.playbackState.collectAsState()
         val lyricsSnapshot by viewModel.lyricsState.collectAsState()
         val replayGainSnapshot by viewModel.replayGainAnalysisState.collectAsState()
+        val settingsSnapshot by viewModel.settings.collectAsState()
         val isTargetCurrent = detailsTarget.track.id == currentTrackId
         val detailsSource = remember(detailsTarget.track.sourceId, sources) {
             sources.firstOrNull { it.id == detailsTarget.track.sourceId }
@@ -1118,6 +1119,7 @@ fun LibraryScreen(
             isInVault = matchedVaultTrack != null || viewModel.isTrackInVault(detailsTarget.track, vaultSignatures),
             source = detailsSource,
             matchedVaultTrack = matchedVaultTrack,
+            neonPriority = settingsSnapshot.replayGainNeonPriority,
             isAnalyzingReplayGain = replayGainSnapshot.isRunning,
             onAnalyzeReplayGain = if (detailsTarget.isOfflineReady) {
                 { viewModel.analyzeTrackReplayGain(detailsTarget) }

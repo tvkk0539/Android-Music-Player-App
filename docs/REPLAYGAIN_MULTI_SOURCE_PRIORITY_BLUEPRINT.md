@@ -1,6 +1,6 @@
 # PureBit Multi-Source ReplayGain Identity, Priority Routing & Guarded Analysis — Architecture Blueprint
 
-> **Status:** In Progress (1 of 4 Phases Complete)  
+> **Status:** Complete (4 of 4 Phases Complete)  
 > **Owner:** PureBit Architecture  
 > **Charter:** Governed by root `/AGENTS.md`  
 > **Companion Blueprints:**  
@@ -215,26 +215,26 @@ Before invoking `ReplayGainAnalysisCoordinator`, three-dot triggers and Track De
 - **Verification Gate:** `compile_applet` + `./gradlew :app:testDebugUnitTest --tests "com.example.*Migration*" --tests "com.example.ReplayGain*" --tests "com.example.Vault*" --tests "com.example.OpenSubsonic*"` pass.
 
 ### Phase 2 — Neon Archive Priority Setting & Multi-Source Playback Resolution Engine
-- [ ] Add `ReplayGainNeonPriority` enum and `rg_neon_priority` DataStore persistence (`PREFER_NEON_SERVER` default / `PREFER_LOCAL_R128`) in `PureBitPreferences`, `PureBitRepository`, and `PureBitViewModel`.
-- [ ] Refactor `ReplayGainResolver` (and a companion pure `ReplayGainPrioritySelector` helper) to accept `ReplayGainNeonPriority` and resolve deterministically:
+- [x] Add `ReplayGainNeonPriority` enum and `rg_neon_priority` DataStore persistence (`PREFER_NEON_SERVER` default / `PREFER_LOCAL_R128`) in `PureBitPreferences`, `PureBitRepository`, and `PureBitViewModel`.
+- [x] Refactor `ReplayGainResolver` (and a companion pure `ReplayGainPrioritySelector` helper) to accept `ReplayGainNeonPriority` and resolve deterministically:
   - `Embedded File Tag` always #1 across all tracks
   - When Embedded absent on `hasNeonForensics == true`: obeys `PREFER_NEON_SERVER` vs `PREFER_LOCAL_R128`
   - When Embedded absent on `hasNeonForensics == false`: obeys `PUREBIT_R128_ENGINE` → `OPENSUBSONIC_SERVER` → Vault fallback (leaving Navidrome/Gonic untouched)
-- [ ] Wire `settings.replayGainNeonPriority` into `PureBitApplication` live DSP collector and add `ReplayGainNeonPrioritySelector` unit tests covering every matrix cell (all 3 present, 2 present combinations, Neon vs Navidrome scope isolation, and Bit-Perfect USB lock override).
+- [x] Wire `settings.replayGainNeonPriority` into `PureBitApplication` live DSP collector and add `ReplayGainNeonPrioritySelector` unit tests covering every matrix cell (all 3 present, 2 present combinations, Neon vs Navidrome scope isolation, and Bit-Perfect USB lock override).
 - **Verification Gate:** `compile_applet` + `./gradlew :app:testDebugUnitTest --tests "com.example.ReplayGain*"` pass.
 
 ### Phase 3 — Pre-Analysis Warning Dialogs & Missing-Only Album Mode
-- [ ] Add `ReplayGainAlbumPassMode.MISSING_ONLY_SKIP_EXISTING` to `ReplayGainAnalysisCoordinator` so partial albums can cleanly analyze only untagged tracks without re-scanning tagged Neon/Embedded tracks.
-- [ ] Add pre-flight inspection & confirmation state (`PendingReplayGainAnalysisPrompt` for single track, vault track, library album, and vault album) in `PureBitViewModel`—skipping prompt immediately when tracks have no ReplayGain, and surfacing `ReplayGainOverwriteWarningDialog` / `ReplayGainAlbumWarningDialog` whenever any target track already carries ReplayGain.
-- [ ] Wire confirmation dialogs in `MainActivity` / `FullNowPlayingOverlay` (covering all 3-dot triggers and `TrackDetailsSheet` inline trigger cleanly with `BackHandler` safety) plus coordinator & ViewModel unit tests verifying skip-prompt vs warn-before-run behavior.
+- [x] Add `ReplayGainAlbumPassMode.MISSING_ONLY_SKIP_EXISTING` to `ReplayGainAnalysisCoordinator` so partial albums can cleanly analyze only untagged tracks without re-scanning tagged Neon/Embedded tracks.
+- [x] Add pre-flight inspection & confirmation state (`PendingReplayGainAnalysisPrompt` for single track, vault track, library album, and vault album) in `PureBitViewModel`—skipping prompt immediately when tracks have no ReplayGain, and surfacing `ReplayGainOverwriteWarningDialog` / `ReplayGainAlbumWarningDialog` whenever any target track already carries ReplayGain.
+- [x] Wire confirmation dialogs in `MainActivity` / `FullNowPlayingOverlay` (covering all 3-dot triggers and `TrackDetailsSheet` inline trigger cleanly with `BackHandler` safety) plus coordinator & ViewModel unit tests verifying skip-prompt vs warn-before-run behavior.
 - **Verification Gate:** `compile_applet` + `./gradlew :app:testDebugUnitTest --tests "com.example.ReplayGainAnalysis*"` pass.
 
 ### Phase 4 — Audio Engine Priority Control & Side-by-Side Track Details Attribution UI
-- [ ] Add **`Neon Archive Source Priority`** segmented control and live priority summary inside `AudioEngineScreen` (`ReplayGainNormalizationSection`).
-- [ ] Enhance `TrackDetailsSheet` (`REPLAYGAIN LOUDNESS`) and clipboard `Copy Info` to display:
+- [x] Add **`Neon Archive Source Priority`** segmented control and live priority summary inside `AudioEngineScreen` (`ReplayGainNormalizationSection`).
+- [x] Enhance `TrackDetailsSheet` (`REPLAYGAIN LOUDNESS`) and clipboard `Copy Info` to display:
   - Prominent **`[ACTIVE]`** provenance badge on the currently playing ReplayGain profile + selection reason
   - Compact **`ALL STORED REPLAYGAIN IDENTITIES`** comparison breakdown whenever 2+ profiles exist on the same track (`Embedded File Tag`, `Neon Archive / Server Tag`, `PureBit R128 Engine`)
-- [ ] Refine `SignalPathBottomSheet` (`03 · REPLAYGAIN DSP`) active stage label with clear active identity attribution (`File Tag`, `Neon Archive`, `Server Tag`, `PureBit R128`) and add comprehensive Robolectric Compose UI tests covering Audio Engine toggle, warning dialogs, and side-by-side Track Details provenance.
+- [x] Refine `SignalPathBottomSheet` (`03 · REPLAYGAIN DSP`) active stage label with clear active identity attribution (`File Tag`, `Neon Archive`, `Server Tag`, `PureBit R128`) and add comprehensive Robolectric Compose UI tests covering Audio Engine toggle, warning dialogs, and side-by-side Track Details provenance.
 - **Verification Gate:** Full `compile_applet` + full PureBit JVM unit & Compose Robolectric test suite pass + update `/AGENTS.md` Section 7 blueprint registry.
 
 ---
@@ -245,3 +245,6 @@ Before invoking `ReplayGainAnalysisCoordinator`, three-dot triggers and Track De
 | :--- | :--- | :--- | :--- |
 | 2026-12-17 | Blueprint | Drafted | Locked 3-identity schema (`purebit_library.db` v7 preserving lean `vault` v4), strict `Embedded > Neon/Local` priority with Neon-scoped Audio Engine switch (`Navidrome` unaffected), post-download embedded tag extraction, pre-analysis warning dialogs, and side-by-side Track Details attribution across 4 phases |
 | 2026-12-17 | Phase 1 | Complete | Upgraded `PureBitDatabase` `v6 → v7` (`MIGRATION_6_7`), added 12 isolated `embedded_rg_*`/`server_rg_*`/`r128_rg_*` columns and priority resolution helpers on `TrackEntity`, isolated all writers (`LocalFolderScanner`, `ExternalAudioResolver`, `OfflineDownloadService`, `PlaybackService`, `OpenSubsonicTrackMapper` with `neonForensics.lufs` fallback, `PureBitRepository`, `VaultReplayGainHydrator`), and verified cleanly via `ReplayGainMultiSourcePhase1Test` + full regression suite |
+| 2026-12-17 | Phase 2 | Complete | Added `ReplayGainNeonPriority` + `rg_neon_priority` DataStore setting across Preferences/Repository/ViewModel, extracted pure `ReplayGainPrioritySelector`, refactored `ReplayGainResolver` + `PureBitApplication` live DSP collector to enforce `Embedded > (Neon Archive vs Local R128 on Neon tracks)` while keeping Navidrome/Gonic unaffected, and verified all matrix cases in `ReplayGainNeonPriorityPhase2Test` |
+| 2026-12-17 | Phase 3 | Complete | Added `ReplayGainAlbumPassMode.MISSING_ONLY_SKIP_EXISTING` to `ReplayGainAnalysisCoordinator`, built `ReplayGainPreFlightInspector` + `ReplayGainPromptController` + `PureBitViewModel` prompt gate across Library/Vault/Now Playing/Track Details triggers, created Editorial `ReplayGainOverwriteWarningDialog` & `ReplayGainAlbumWarningDialog` wired in `MainActivity`, and verified coordinator/controller/UI tests in `ReplayGainAnalysisPhase3Test` |
+| 2026-12-17 | Phase 4 | Complete | Added segmented `Neon Archive Source Priority` selector (`EMB > NEON > R128` vs `EMB > R128 > NEON`) + reassurance note in `AudioEngineScreen`, upgraded `TrackDetailsSheet` + `Copy Info` with `[ACTIVE]` attribution, selection reasons, and `ALL STORED REPLAYGAIN IDENTITIES` side-by-side card wired across `MainActivity`, `NowPlayingOverlay`, `LibraryScreen`, and `VaultWorkspaceView`, refined `SignalPathBottomSheet` / `ReplayGainResolver` (`Neon Archive` vs `Server Tag`), and verified `compile_applet` + `ReplayGain*`, `Vault*`, `OpenSubsonic*`, `Audio*`, `PureBit*` suites via `ReplayGainMultiSourcePhase4Test` |

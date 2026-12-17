@@ -721,6 +721,7 @@ fun VaultWorkspaceView(
             val playbackSnapshot by viewModel.playbackState.collectAsState()
             val lyricsSnapshot by viewModel.lyricsState.collectAsState()
             val replayGainSnapshot by viewModel.replayGainAnalysisState.collectAsState()
+            val settingsSnapshot by viewModel.settings.collectAsState()
             val isTargetCurrent = matchedTrack.track.id == currentTrackId
             val detailsSource = remember(matchedTrack.track.sourceId, sources) {
                 sources.firstOrNull { it.id == matchedTrack.track.sourceId }
@@ -733,9 +734,13 @@ fun VaultWorkspaceView(
                 isInVault = true,
                 source = detailsSource,
                 matchedVaultTrack = infoTarget.vaultTrack,
+                neonPriority = settingsSnapshot.replayGainNeonPriority,
                 isAnalyzingReplayGain = replayGainSnapshot.isRunning,
                 onAnalyzeReplayGain = if (matchedTrack.isOfflineReady) {
-                    { viewModel.analyzeTrackReplayGain(matchedTrack) }
+                    {
+                        infoTarget.resolved?.let { viewModel.analyzeVaultTrackReplayGain(it) }
+                            ?: viewModel.analyzeTrackReplayGain(matchedTrack)
+                    }
                 } else {
                     null
                 },

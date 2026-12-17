@@ -60,6 +60,8 @@ import com.example.R
 import com.example.audio.AudioTagInspector
 import com.example.audio.ExtendedAudioTags
 import com.example.audio.PlaybackUiState
+import com.example.audio.ReplayGainPrioritySelector
+import com.example.audio.ReplayGainProfile
 import com.example.audio.ReplayGainSource
 import com.example.audio.SignalPathState
 import com.example.data.local.MediaSourceEntity
@@ -67,6 +69,7 @@ import com.example.data.local.SourceType
 import com.example.data.local.TrackEntity
 import com.example.data.local.TrackOrigin
 import com.example.data.local.TrackWithDownload
+import com.example.data.prefs.ReplayGainNeonPriority
 import com.example.data.vault.VaultTrackEntity
 import com.example.source.ExternalAudioResolver
 import com.example.source.opensubsonic.OpenSubsonicAuthSigner
@@ -79,6 +82,7 @@ import com.example.ui.components.formatFileSize
 import com.example.ui.components.replayGainProvenancePalette
 import com.example.ui.theme.LocalPureBitColors
 import com.example.ui.theme.MonoSpecStyle
+import com.example.ui.theme.MonoTimestampStyle
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -104,7 +108,8 @@ fun TrackDetailsBottomSheet(
     isAnalyzingReplayGain: Boolean = false,
     onAnalyzeReplayGain: (() -> Unit)? = null,
     onInspectSignalPath: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    neonPriority: ReplayGainNeonPriority = ReplayGainNeonPriority.PREFER_NEON_SERVER
 ) {
     val track = current.track
     val ext = LocalPureBitColors.current
@@ -141,34 +146,68 @@ fun TrackDetailsBottomSheet(
     }
     val effectiveDiscTotal = liveTags.discTotal
     val effectiveLabel = liveTags.label
-    val useVaultRgFallback = !track.hasReplayGain && matchedVaultTrack?.hasReplayGain == true
-    val effectiveRgTrackGain = track.replayGainTrackGainDb
-        ?: if (useVaultRgFallback) matchedVaultTrack?.replayGainTrackGainDb else null
-        ?: liveTags.replayGainTrackGainDb
-    val effectiveRgTrackPeak = track.replayGainTrackPeak
-        ?: if (useVaultRgFallback) matchedVaultTrack?.replayGainTrackPeak else null
-        ?: liveTags.replayGainTrackPeak
-    val effectiveRgAlbumGain = track.replayGainAlbumGainDb
-        ?: if (useVaultRgFallback) matchedVaultTrack?.replayGainAlbumGainDb else null
-        ?: liveTags.replayGainAlbumGainDb
-    val effectiveRgAlbumPeak = track.replayGainAlbumPeak
-        ?: if (useVaultRgFallback) matchedVaultTrack?.replayGainAlbumPeak else null
-        ?: liveTags.replayGainAlbumPeak
-    val hasEffectiveReplayGain = effectiveRgTrackGain != null ||
-        effectiveRgTrackPeak != null ||
-        effectiveRgAlbumGain != null ||
-        effectiveRgAlbumPeak != null
-    val effectiveRgSource = when {
-        track.hasReplayGain -> track.replayGainSourceEnum
-        useVaultRgFallback && matchedVaultTrack != null -> matchedVaultTrack.replayGainSourceEnum
-        liveTags.replayGainTrackGainDb != null ||
-            liveTags.replayGainTrackPeak != null ||
-            liveTags.replayGainAlbumGainDb != null ||
-            liveTags.replayGainAlbumPeak != null -> ReplayGainSource.EMBEDDED_TAG
-        else -> ReplayGainSource.NONE
+
+    val hasLiveEmbeddedRg = liveTags.replayGainTrackGainDb != null ||
+        liveTags.replayGainTrackPeak != null ||
+        liveTags.replayGainAlbumGainDb != null ||
+        liveTags.replayGainAlbumPeak != null
+    val enrichedTrack = remember(track, liveTags) {
+        if (!track.hasEmbeddedReplayGain && hasLiveEmbeddedRg) {
+            track.copy(
+                embeddedRgTrackGainDb = liveTags.replayGainTrackGainDb,
+                embeddedRgTrackPeak = liveTags.replayGainTrackPeak,
+                embeddedRgAlbumGainDb = liveTags.replayGainAlbumGainDb,
+                embeddedRgAlbumPeak = liveTags.replayGainAlbumPeak
+            )
+        } else {
+            track
+        }
     }
-    val rgVaultSynced = isInVault && (matchedVaultTrack?.hasReplayGain == true ||
-        effectiveRgSource == ReplayGainSource.PUREBIT_R128_ENGINE)
+    val rgSelection = remember(enrichedTrack, matchedVaultTrack, neonPriority) {
+        ReplayGainPrioritySelector.select(
+            track = enrichedTrack,
+            vaultFallback = matchedVaultTrack,
+            preferAlbum = false,
+            neonPriority = neonPriority
+        )
+    }
+    val fallbackActiveProfile = remember(enrichedTrack, matchedVaultTrack, neonPriority, rgSelection) {
+        rgSelection.activeProfile
+            ?: enrichedTrack.resolveActiveProfile(
+                preferLocalR128ForNeon = neonPriority == ReplayGainNeonPriority.PREFER_LOCAL_R128
+            )
+            ?: matchedVaultTrack?.takeIf { it.hasReplayGain }?.let { vt ->
+                ReplayGainProfile(
+                    source = vt.replayGainSourceEnum,
+                    trackGainDb = vt.replayGainTrackGainDb,
+                    trackPeak = vt.replayGainTrackPeak,
+                    albumGainDb = vt.replayGainAlbumGainDb,
+                    albumPeak = vt.replayGainAlbumPeak
+                )
+            }
+    }
+    val storedRgProfiles = remember(enrichedTrack, rgSelection, fallbackActiveProfile) {
+        rgSelection.storedProfiles.ifEmpty {
+            enrichedTrack.allStoredReplayGainProfiles().ifEmpty {
+                listOfNotNull(fallbackActiveProfile)
+            }
+        }
+    }
+    val effectiveRgTrackGain = fallbackActiveProfile?.trackGainDb
+    val effectiveRgTrackPeak = fallbackActiveProfile?.trackPeak
+    val effectiveRgAlbumGain = fallbackActiveProfile?.albumGainDb
+    val effectiveRgAlbumPeak = fallbackActiveProfile?.albumPeak
+    val hasEffectiveReplayGain = fallbackActiveProfile != null && (
+        effectiveRgTrackGain != null ||
+            effectiveRgTrackPeak != null ||
+            effectiveRgAlbumGain != null ||
+            effectiveRgAlbumPeak != null
+        )
+    val effectiveRgSource = fallbackActiveProfile?.source ?: ReplayGainSource.NONE
+    val rgVaultSynced = isInVault && (
+        matchedVaultTrack?.hasReplayGain == true ||
+            storedRgProfiles.any { it.source == ReplayGainSource.PUREBIT_R128_ENGINE }
+        )
 
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
@@ -298,7 +337,9 @@ fun TrackDetailsBottomSheet(
                             rgAlbumGain = effectiveRgAlbumGain,
                             rgAlbumPeak = effectiveRgAlbumPeak,
                             rgSource = effectiveRgSource,
-                            rgVaultSynced = rgVaultSynced
+                            rgVaultSynced = rgVaultSynced,
+                            storedProfiles = storedRgProfiles,
+                            rgSelectionReason = rgSelection.selectionReason
                         )
                         clipboard.setText(AnnotatedString(summary))
                         copied = true
@@ -712,20 +753,51 @@ fun TrackDetailsBottomSheet(
                                 style = MonoSpecStyle,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Text(
-                                text = if (effectiveRgSource == ReplayGainSource.NONE) {
-                                    "Not Analyzed Yet"
-                                } else {
-                                    effectiveRgSource.displayLabel
-                                },
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = sourcePalette.contentColor
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (effectiveRgSource == ReplayGainSource.NONE) {
+                                        "Not Analyzed Yet"
+                                    } else {
+                                        effectiveRgSource.displayLabel
+                                    },
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = sourcePalette.contentColor
+                                )
+                                if (effectiveRgSource != ReplayGainSource.NONE) {
+                                    Surface(
+                                        color = sourcePalette.containerColor,
+                                        shape = RoundedCornerShape(4.dp),
+                                        border = BorderStroke(0.75.dp, sourcePalette.borderColor)
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.rg_active_badge),
+                                            style = MonoSpecStyle,
+                                            color = sourcePalette.contentColor,
+                                            modifier = Modifier
+                                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                                .testTag("track_details_rg_active_badge")
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 text = sourceSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (rgSelection.selectionReason.isNotBlank() &&
+                                (storedRgProfiles.size > 1 || track.hasNeonForensics)
+                            ) {
+                                Text(
+                                    text = rgSelection.selectionReason,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = sourcePalette.contentColor.copy(alpha = 0.9f),
+                                    modifier = Modifier.testTag("track_details_rg_selection_reason")
+                                )
+                            }
                         }
                         if (current.isOfflineReady && onAnalyzeReplayGain != null) {
                             Spacer(modifier = Modifier.width(8.dp))
@@ -774,6 +846,106 @@ fun TrackDetailsBottomSheet(
                                             accent = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.weight(1f)
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (storedRgProfiles.size >= 2) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.background,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, ext.hairlineBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("track_details_rg_comparison_card")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.rg_all_stored_identities),
+                                style = MonoSpecStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            storedRgProfiles.forEach { profile ->
+                                val isActiveProfile = profile.source == effectiveRgSource
+                                val profilePalette = replayGainProvenancePalette(profile.source)
+                                val profileLabel = if (
+                                    profile.source == ReplayGainSource.OPENSUBSONIC_SERVER &&
+                                    track.hasNeonForensics
+                                ) {
+                                    stringResource(R.string.rg_neon_archive_identity_label)
+                                } else {
+                                    profile.source.displayLabel
+                                }
+                                val metricSummary = buildList {
+                                    profile.trackGainDb?.let { add("Track ${formatGainDb(it)}") }
+                                    profile.trackPeak?.let { add("Peak ${formatPeakLinear(it)}") }
+                                    profile.albumGainDb?.let { add("Album ${formatGainDb(it)}") }
+                                    profile.albumPeak?.let { add("Album Peak ${formatPeakLinear(it)}") }
+                                }.joinToString(" · ")
+
+                                Surface(
+                                    color = if (isActiveProfile) {
+                                        profilePalette.containerColor.copy(alpha = 0.55f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (isActiveProfile) profilePalette.borderColor else ext.hairlineBorder
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("track_details_rg_identity_${profile.source.name.lowercase()}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = profileLabel,
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontWeight = if (isActiveProfile) FontWeight.SemiBold else FontWeight.Medium
+                                                ),
+                                                color = if (isActiveProfile) profilePalette.contentColor else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (isActiveProfile) {
+                                                Surface(
+                                                    color = profilePalette.containerColor,
+                                                    shape = RoundedCornerShape(4.dp),
+                                                    border = BorderStroke(0.75.dp, profilePalette.borderColor)
+                                                ) {
+                                                    Text(
+                                                        text = stringResource(R.string.rg_active_badge),
+                                                        style = MonoSpecStyle,
+                                                        color = profilePalette.contentColor,
+                                                        modifier = Modifier
+                                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                                            .testTag("track_details_rg_identity_active_${profile.source.name.lowercase()}")
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (metricSummary.isNotEmpty()) {
+                                            Text(
+                                                text = metricSummary,
+                                                style = MonoTimestampStyle,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1061,7 +1233,9 @@ internal fun buildTrackDetailsSummary(
     rgAlbumGain: Double? = track.replayGainAlbumGainDb,
     rgAlbumPeak: Double? = track.replayGainAlbumPeak,
     rgSource: ReplayGainSource = ReplayGainSource.inferForTrack(track),
-    rgVaultSynced: Boolean = false
+    rgVaultSynced: Boolean = false,
+    storedProfiles: List<ReplayGainProfile> = emptyList(),
+    rgSelectionReason: String = ""
 ): String = buildString {
     appendLine("Title: ${track.title}")
     appendLine("Artist: ${track.artist}")
@@ -1104,6 +1278,24 @@ internal fun buildTrackDetailsSummary(
         }
         if (parts.isNotEmpty()) appendLine("ReplayGain: ${parts.joinToString(" · ")}")
         appendLine("ReplayGain Source: ${rgSource.displayLabel} (Vault Synced: ${if (rgVaultSynced) "Yes" else "No"})")
+        if (rgSelectionReason.isNotBlank()) {
+            appendLine("ReplayGain Priority Rule: $rgSelectionReason")
+        }
+        if (storedProfiles.size > 1) {
+            val profileLines = storedProfiles.map { profile ->
+                val labelName = if (profile.source == ReplayGainSource.OPENSUBSONIC_SERVER && track.hasNeonForensics) {
+                    "Neon Archive"
+                } else {
+                    profile.source.shortBadge
+                }
+                val activeMark = if (profile.source == rgSource) " [ACTIVE]" else ""
+                val trackStr = profile.trackGainDb?.let { "Track ${formatGainDb(it)}" }
+                val albumStr = profile.albumGainDb?.let { "Album ${formatGainDb(it)}" }
+                val vals = listOfNotNull(trackStr, albumStr).joinToString(", ")
+                "$labelName$activeMark ($vals)"
+            }
+            appendLine("ReplayGain Stored Identities: ${profileLines.joinToString(" | ")}")
+        }
     }
     appendLine("Source: $origin")
     if (!serverUrl.isNullOrBlank()) appendLine("Server: ${sanitizeTrackDisplayLocation(serverUrl)}")

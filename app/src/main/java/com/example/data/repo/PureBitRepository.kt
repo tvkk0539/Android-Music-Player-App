@@ -23,6 +23,7 @@ import com.example.data.prefs.BufferProfile
 import com.example.data.prefs.LibraryWorkspaceMode
 import com.example.data.prefs.PureBitPreferences
 import com.example.data.prefs.ReplayGainMode
+import com.example.data.prefs.ReplayGainNeonPriority
 import com.example.source.ExternalAudioResolver
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -613,4 +614,6 @@ class PureBitRepository(
         preferences.setReplayGainPreampDb(preampDb)
     suspend fun setReplayGainPreventClipping(enabled: Boolean) =
         preferences.setReplayGainPreventClipping(enabled)
+    suspend fun setReplayGainNeonPriority(priority: ReplayGainNeonPriority) =
+        preferences.setReplayGainNeonPriority(priority)
 }

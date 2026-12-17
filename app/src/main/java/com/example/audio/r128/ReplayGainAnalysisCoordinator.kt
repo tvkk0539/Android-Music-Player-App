@@ -29,6 +29,7 @@ typealias OfflineTrackAnalyzer = suspend (targetUri: String, item: TrackWithDown
 
 enum class ReplayGainAlbumPassMode {
     MISSING_FIRST_PRIORITIZED,
+    MISSING_ONLY_SKIP_EXISTING,
     FULL_ALBUM_RECALCULATE
 }
 
@@ -139,7 +140,12 @@ class ReplayGainAnalysisCoordinator(
             val matched = resolved.matchedTrack ?: continue
             matchedTracks.add(matched)
             explicitVaultIds[matched.track.id] = resolved.vaultTrack.vaultId
-            if (!resolved.vaultTrack.hasReplayGain || !matched.track.hasReplayGain) {
+            val isMissing = if (mode == ReplayGainAlbumPassMode.MISSING_ONLY_SKIP_EXISTING) {
+                !matched.track.hasAnyReplayGain
+            } else {
+                !resolved.vaultTrack.hasReplayGain || !matched.track.hasAnyReplayGain
+            }
+            if (isMissing) {
                 missingVaultReplayGainTrackIds.add(matched.track.id)
             }
         }
@@ -359,16 +365,33 @@ class ReplayGainAnalysisCoordinator(
 
         val (missingBucket, taggedBucket) = offlineResolved.partition { (item, _) ->
             val track = item.track
-            !track.hasReplayGain ||
-                track.replayGainSourceEnum == ReplayGainSource.NONE ||
-                track.id in prioritizeTrackIds
+            if (mode == ReplayGainAlbumPassMode.MISSING_ONLY_SKIP_EXISTING) {
+                !track.hasAnyReplayGain
+            } else {
+                !track.hasAnyReplayGain ||
+                    track.replayGainSourceEnum == ReplayGainSource.NONE ||
+                    track.id in prioritizeTrackIds
+            }
         }
 
-        // Always prioritize missing ReplayGain tracks first. On complete (100% offline) albums,
-        // continue cleanly through remaining tracks so pooled EBU R128 Album Gain is mathematically complete.
-        // On partial albums (<100% offline), avoid unnecessary recalculation of already-tagged tracks
-        // unless explicit FULL_ALBUM_RECALCULATE is requested (or all offline tracks already have tags).
+        if (mode == ReplayGainAlbumPassMode.MISSING_ONLY_SKIP_EXISTING && missingBucket.isEmpty()) {
+            emitImmediateFailure(
+                scopeLabel = albumName,
+                isAlbumScope = true,
+                skippedUncached = skippedUncached,
+                message = "All ${offlineResolved.size} offline track(s) in '$albumName' already have ReplayGain."
+            )
+            return
+        }
+
+        // Always prioritize missing ReplayGain tracks first.
+        // - MISSING_ONLY_SKIP_EXISTING analyzes ONLY untagged offline tracks, preserving all
+        //   Neon Archive / Embedded / existing R128 measurements untouched.
+        // - MISSING_FIRST_PRIORITIZED on complete (100% offline) albums (or FULL_ALBUM_RECALCULATE)
+        //   continues cleanly through tagged tracks so pooled EBU R128 Album Gain is complete.
         val orderedQueue = when {
+            mode == ReplayGainAlbumPassMode.MISSING_ONLY_SKIP_EXISTING ->
+                missingBucket.sortedWith(naturalOrder)
             allTracksOffline || mode == ReplayGainAlbumPassMode.FULL_ALBUM_RECALCULATE ->
                 missingBucket.sortedWith(naturalOrder) + taggedBucket.sortedWith(naturalOrder)
             missingBucket.isNotEmpty() ->
@@ -376,6 +399,7 @@ class ReplayGainAnalysisCoordinator(
             else ->
                 taggedBucket.sortedWith(naturalOrder)
         }
+        val skippedAlreadyTagged = (offlineResolved.size - orderedQueue.size).coerceAtLeast(0)
 
         _uiState.value = ReplayGainAnalysisUiState(
             isRunning = true,
@@ -488,6 +512,10 @@ class ReplayGainAnalysisCoordinator(
                     append("Analyzed $analyzedCount/${orderedQueue.size} track(s) in '$albumName'")
                     if (albumGainCommitted && committedAlbumGainDb != null) {
                         append(" · Album Gain ${ReplayGainResolver.formatDb(committedAlbumGainDb)}")
+                    } else if (skippedAlreadyTagged > 0) {
+                        append(" · Track Gain only ($skippedAlreadyTagged tagged skipped")
+                        if (skippedUncached > 0) append(", $skippedUncached uncached")
+                        append(")")
                     } else if (!allTracksOffline) {
                         append(" · Track Gain only ($skippedUncached uncached)")
                     }

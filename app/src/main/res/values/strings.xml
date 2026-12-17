@@ -275,4 +275,27 @@
     <string name="cd_analyze_replaygain">Analyze ReplayGain loudness</string>
     <string name="cd_cancel_replaygain">Cancel ReplayGain analysis</string>
     <string name="cd_album_more_options">Album options</string>
+
+    <!-- Pre-Analysis ReplayGain Protection Warnings -->
+    <string name="rg_warning_eyebrow_track">REPLAYGAIN ALREADY PRESENT</string>
+    <string name="rg_warning_eyebrow_album">ALBUM REPLAYGAIN PROTECTION</string>
+    <string name="rg_warning_track_title">Run PureBit R128 Engine Anyway?</string>
+    <string name="rg_warning_album_partial_title">Some Tracks Already Have ReplayGain</string>
+    <string name="rg_warning_album_all_title">All Tracks Already Have ReplayGain</string>
+    <string name="rg_warning_track_neon_note">This track already carries Neon Archive loudness data and plays with ReplayGain automatically. Running the on-device R128 engine is optional—your Neon Archive &amp; Embedded tags stay safely in separate slots.</string>
+    <string name="rg_warning_track_other_note">ReplayGain measurements are already saved on this track. Re-analyzing decodes the offline file with the EBU R128 engine and saves an independent PureBit R128 profile without erasing Embedded or Server tags.</string>
+    <string name="rg_warning_album_partial_note">Already-tagged Neon Archive or Embedded tracks do not need re-scanning. Analyze only the missing tracks to save time, or run a full pooled album pass.</string>
+    <string name="rg_warning_album_all_note">Every offline track in this album already carries ReplayGain tags. Running the on-device engine is unnecessary unless you want an independent pooled PureBit R128 album measurement.</string>
+    <string name="rg_warning_cancel">Cancel</string>
+    <string name="rg_warning_confirm_track">Analyze Anyway</string>
+    <string name="rg_warning_analyze_missing_only">Analyze Missing Only (%1$d)</string>
+    <string name="rg_warning_analyze_full_album">Analyze Full Album (%1$d)</string>
+    <string name="rg_warning_reanalyze_full_album">Re-analyze Full Album (%1$d)</string>
+
+    <!-- Phase 4: Neon Archive Priority Control & Multi-Source Attribution -->
+    <string name="audio_replaygain_neon_priority_title">NEON ARCHIVE SOURCE PRIORITY</string>
+    <string name="audio_replaygain_neon_priority_note">Embedded file tags always take #1 priority when present. Standard Navidrome, Gonic, and non-Neon streams are unaffected.</string>
+    <string name="rg_active_badge">ACTIVE</string>
+    <string name="rg_all_stored_identities">ALL STORED REPLAYGAIN IDENTITIES</string>
+    <string name="rg_neon_archive_identity_label">Neon Archive / Forensics</string>
 </resources>

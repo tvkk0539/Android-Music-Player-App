@@ -48,6 +48,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -58,6 +59,7 @@ import com.example.audio.SignalPathState
 import com.example.data.prefs.AudioEngineSettings
 import com.example.data.prefs.BufferProfile
 import com.example.data.prefs.ReplayGainMode
+import com.example.data.prefs.ReplayGainNeonPriority
 import com.example.ui.PureBitViewModel
 import com.example.ui.theme.LocalPureBitColors
 import com.example.ui.theme.MonoSpecStyle
@@ -306,7 +308,7 @@ fun AudioEngineScreen(
                 }
             }
 
-            // ReplayGain Normalization (Off / Track / Album / Auto-Smart + Preamp + Peak Protection)
+            // ReplayGain Normalization (Off / Track / Album / Auto-Smart + Preamp + Peak Protection + Neon Priority)
             item(key = "audio_replaygain_normalization") {
                 ReplayGainNormalizationSection(
                     mode = settings.replayGainMode,
@@ -316,7 +318,9 @@ fun AudioEngineScreen(
                     decision = signalPath.replayGainDecision,
                     onSelectMode = { viewModel.setReplayGainMode(it) },
                     onTogglePreventClipping = { viewModel.setReplayGainPreventClipping(it) },
-                    onChangePreampDb = { viewModel.setReplayGainPreampDb(it) }
+                    onChangePreampDb = { viewModel.setReplayGainPreampDb(it) },
+                    neonPriority = settings.replayGainNeonPriority,
+                    onSelectNeonPriority = { viewModel.setReplayGainNeonPriority(it) }
                 )
             }
 
@@ -467,7 +471,9 @@ internal fun ReplayGainNormalizationSection(
     decision: ReplayGainDecision,
     onSelectMode: (ReplayGainMode) -> Unit,
     onTogglePreventClipping: (Boolean) -> Unit,
-    onChangePreampDb: (Float) -> Unit
+    onChangePreampDb: (Float) -> Unit,
+    neonPriority: ReplayGainNeonPriority = ReplayGainNeonPriority.PREFER_NEON_SERVER,
+    onSelectNeonPriority: (ReplayGainNeonPriority) -> Unit = {}
 ) {
     val ext = LocalPureBitColors.current
     val preampSliderCd = stringResource(R.string.cd_replaygain_preamp_slider)
@@ -726,6 +732,127 @@ internal fun ReplayGainNormalizationSection(
                         Text(text = "0.0 dB", style = MonoSpecStyle, color = ext.mutedText)
                         Text(text = "+6.0 dB", style = MonoSpecStyle, color = ext.mutedText)
                     }
+                }
+
+                HorizontalDivider(
+                    color = ext.hairlineBorder,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .testTag("replaygain_neon_priority_section"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val chainText = if (neonPriority == ReplayGainNeonPriority.PREFER_NEON_SERVER) {
+                        "EMB > NEON > R128"
+                    } else {
+                        "EMB > R128 > NEON"
+                    }
+                    val chainColor = if (neonPriority == ReplayGainNeonPriority.PREFER_NEON_SERVER) {
+                        ext.hiResGold
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
+                    val chainBg = if (neonPriority == ReplayGainNeonPriority.PREFER_NEON_SERVER) {
+                        ext.hiResGoldContainer
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.audio_replaygain_neon_priority_title),
+                            style = MonoSpecStyle,
+                            color = ext.mutedText,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            color = chainBg,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, chainColor.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = chainText,
+                                style = MonoSpecStyle,
+                                color = chainColor,
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    .testTag("replaygain_neon_priority_chain_pill")
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ReplayGainNeonPriority.entries.forEach { option ->
+                            val isSelected = neonPriority == option
+                            val optionAccent = if (option == ReplayGainNeonPriority.PREFER_NEON_SERVER) {
+                                ext.hiResGold
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            }
+                            val optionContainer = if (option == ReplayGainNeonPriority.PREFER_NEON_SERVER) {
+                                ext.hiResGoldContainer.copy(alpha = 0.65f)
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                            }
+                            Surface(
+                                onClick = { onSelectNeonPriority(option) },
+                                color = if (isSelected) optionContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) optionAccent else ext.hairlineBorder
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 52.dp)
+                                    .testTag("replaygain_neon_priority_${option.name.lowercase()}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = option.shortLabel,
+                                        style = MonoSpecStyle,
+                                        color = if (isSelected) optionAccent else ext.mutedText
+                                    )
+                                    Text(
+                                        text = option.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = neonPriority.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = stringResource(R.string.audio_replaygain_neon_priority_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ext.mutedText
+                    )
                 }
             }
         }

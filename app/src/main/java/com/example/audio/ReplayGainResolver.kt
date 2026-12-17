@@ -2,6 +2,7 @@ package com.example.audio
 
 import com.example.data.local.TrackEntity
 import com.example.data.prefs.ReplayGainMode
+import com.example.data.prefs.ReplayGainNeonPriority
 import com.example.data.vault.VaultTrackEntity
 import java.util.Locale
 import kotlin.math.abs
@@ -27,7 +28,9 @@ data class ReplayGainDecision(
     val appliedGainDb: Double = 0.0,
     val linearMultiplier: Float = 1.0f,
     val wasPeakLimited: Boolean = false,
-    val signalStageLabel: String = "Bypassed · Off (Unity 0.0 dB)"
+    val signalStageLabel: String = "Bypassed · Off (Unity 0.0 dB)",
+    val selectionReason: String = "",
+    val provenanceBadgeLabel: String? = null
 )
 
 object ReplayGainResolver {
@@ -96,7 +99,8 @@ object ReplayGainResolver {
         preampDb: Float,
         preventClipping: Boolean,
         bitPerfectStatus: BitPerfectStatus,
-        vaultFallback: VaultTrackEntity? = null
+        vaultFallback: VaultTrackEntity? = null,
+        neonPriority: ReplayGainNeonPriority = ReplayGainNeonPriority.PREFER_NEON_SERVER
     ): ReplayGainDecision {
         val clampedPreamp = preampDb.toDouble()
             .takeIf { it.isFinite() }
@@ -130,11 +134,17 @@ object ReplayGainResolver {
             ReplayGainMode.OFF -> false
         }
 
-        val (selectedSource, rawGain, selectedPeak, provenance) = selectTags(
+        val selection = ReplayGainPrioritySelector.select(
             track = track,
             vaultFallback = vaultFallback,
-            preferAlbum = preferAlbum
+            preferAlbum = preferAlbum,
+            neonPriority = neonPriority
         )
+        val selectedSource = selection.tagSource
+        val rawGain = selection.gainDb
+        val selectedPeak = selection.peak
+        val provenance = selection.provenance
+
         if (selectedSource == ReplayGainTagSource.NONE || rawGain == null) {
             return ReplayGainDecision(
                 mode = mode,
@@ -143,6 +153,12 @@ object ReplayGainResolver {
                 preampDb = clampedPreamp,
                 signalStageLabel = "Bypassed · No ReplayGain Tags"
             )
+        }
+
+        val resolvedBadgeLabel = when {
+            provenance == ReplayGainSource.NONE -> ReplayGainSource.NONE.shortBadge
+            provenance == ReplayGainSource.OPENSUBSONIC_SERVER && track.hasNeonForensics -> "Neon Archive"
+            else -> provenance.shortBadge
         }
 
         if (bitPerfectStatus == BitPerfectStatus.BIT_PERFECT_LOCKED) {
@@ -159,7 +175,9 @@ object ReplayGainResolver {
                 appliedGainDb = 0.0,
                 linearMultiplier = 1.0f,
                 wasPeakLimited = false,
-                signalStageLabel = "Bypassed · Bit-Perfect USB Lock (${selectedSource.label} ${formatDb(rawGain)} skipped)"
+                signalStageLabel = "Bypassed · Bit-Perfect USB Lock (${selectedSource.label} ${formatDb(rawGain)} skipped)",
+                selectionReason = selection.selectionReason,
+                provenanceBadgeLabel = resolvedBadgeLabel
             )
         }
 
@@ -201,7 +219,7 @@ object ReplayGainResolver {
             }
             if (provenance != ReplayGainSource.NONE) {
                 append(" · ")
-                append(provenance.shortBadge)
+                append(resolvedBadgeLabel)
             }
         }
 
@@ -218,56 +236,10 @@ object ReplayGainResolver {
             appliedGainDb = appliedDb,
             linearMultiplier = finalFloat,
             wasPeakLimited = wasPeakLimited,
-            signalStageLabel = stageLabel
+            signalStageLabel = stageLabel,
+            selectionReason = selection.selectionReason,
+            provenanceBadgeLabel = resolvedBadgeLabel
         )
-    }
-
-    private data class ResolvedTagTuple(
-        val tagSource: ReplayGainTagSource,
-        val gainDb: Double?,
-        val peak: Double?,
-        val provenance: ReplayGainSource
-    )
-
-    private fun selectTags(
-        track: TrackEntity,
-        vaultFallback: VaultTrackEntity?,
-        preferAlbum: Boolean
-    ): ResolvedTagTuple {
-        val useVault = !track.hasReplayGain && vaultFallback?.hasReplayGain == true
-        val trackGain: Double?
-        val trackPeak: Double?
-        val albumGain: Double?
-        val albumPeak: Double?
-        val provenance: ReplayGainSource
-
-        if (useVault && vaultFallback != null) {
-            trackGain = vaultFallback.replayGainTrackGainDb?.takeIf { it.isFinite() }
-            trackPeak = vaultFallback.replayGainTrackPeak?.takeIf { it.isFinite() && it > 0.0 }
-            albumGain = vaultFallback.replayGainAlbumGainDb?.takeIf { it.isFinite() }
-            albumPeak = vaultFallback.replayGainAlbumPeak?.takeIf { it.isFinite() && it > 0.0 }
-            provenance = vaultFallback.replayGainSourceEnum
-        } else {
-            trackGain = track.replayGainTrackGainDb?.takeIf { it.isFinite() }
-            trackPeak = track.replayGainTrackPeak?.takeIf { it.isFinite() && it > 0.0 }
-            albumGain = track.replayGainAlbumGainDb?.takeIf { it.isFinite() }
-            albumPeak = track.replayGainAlbumPeak?.takeIf { it.isFinite() && it > 0.0 }
-            provenance = ReplayGainSource.inferForTrack(track)
-        }
-
-        return if (preferAlbum) {
-            when {
-                albumGain != null -> ResolvedTagTuple(ReplayGainTagSource.ALBUM, albumGain, albumPeak ?: trackPeak, provenance)
-                trackGain != null -> ResolvedTagTuple(ReplayGainTagSource.TRACK, trackGain, trackPeak ?: albumPeak, provenance)
-                else -> ResolvedTagTuple(ReplayGainTagSource.NONE, null, null, ReplayGainSource.NONE)
-            }
-        } else {
-            when {
-                trackGain != null -> ResolvedTagTuple(ReplayGainTagSource.TRACK, trackGain, trackPeak ?: albumPeak, provenance)
-                albumGain != null -> ResolvedTagTuple(ReplayGainTagSource.ALBUM, albumGain, albumPeak ?: trackPeak, provenance)
-                else -> ResolvedTagTuple(ReplayGainTagSource.NONE, null, null, ReplayGainSource.NONE)
-            }
-        }
     }
 
     fun formatDb(db: Double): String {

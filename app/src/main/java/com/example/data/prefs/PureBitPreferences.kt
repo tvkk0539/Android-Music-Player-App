@@ -77,6 +77,28 @@ enum class ReplayGainMode(
     }
 }
 
+enum class ReplayGainNeonPriority(
+    val label: String,
+    val shortLabel: String,
+    val subtitle: String
+) {
+    PREFER_NEON_SERVER(
+        label = "Neon Archive / Forensics",
+        shortLabel = "NEON",
+        subtitle = "When Embedded tags are absent, prefer Neon Archive ReplayGain over local PureBit R128 scans."
+    ),
+    PREFER_LOCAL_R128(
+        label = "Local PureBit R128 Engine",
+        shortLabel = "LOCAL R128",
+        subtitle = "When Embedded tags are absent, prefer on-device PureBit R128 scans over Neon Archive ReplayGain."
+    );
+
+    companion object {
+        fun fromName(name: String?): ReplayGainNeonPriority =
+            entries.firstOrNull { it.name == name } ?: PREFER_NEON_SERVER
+    }
+}
+
 data class AudioEngineSettings(
     val onboardingCompleted: Boolean = false,
     val bitPerfectUsbEnabled: Boolean = true,
@@ -92,7 +114,8 @@ data class AudioEngineSettings(
     val openSubsonicServerLyricsFallback: Boolean = false,
     val replayGainMode: ReplayGainMode = ReplayGainMode.OFF,
     val replayGainPreampDb: Float = 0.0f,
-    val replayGainPreventClipping: Boolean = true
+    val replayGainPreventClipping: Boolean = true,
+    val replayGainNeonPriority: ReplayGainNeonPriority = ReplayGainNeonPriority.PREFER_NEON_SERVER
 )
 
 class PureBitPreferences(private val context: Context) {
@@ -120,7 +143,8 @@ class PureBitPreferences(private val context: Context) {
             openSubsonicServerLyricsFallback = prefs[KEY_OPENSUBSONIC_LYRICS_FALLBACK] ?: false,
             replayGainMode = ReplayGainMode.fromName(prefs[KEY_REPLAYGAIN_MODE]),
             replayGainPreampDb = (prefs[KEY_REPLAYGAIN_PREAMP_DB] ?: 0.0f).coerceIn(-6.0f, 6.0f),
-            replayGainPreventClipping = prefs[KEY_REPLAYGAIN_PREVENT_CLIPPING] ?: true
+            replayGainPreventClipping = prefs[KEY_REPLAYGAIN_PREVENT_CLIPPING] ?: true,
+            replayGainNeonPriority = ReplayGainNeonPriority.fromName(prefs[KEY_REPLAYGAIN_NEON_PRIORITY])
         )
     }
 
@@ -441,6 +465,10 @@ class PureBitPreferences(private val context: Context) {
         context.pureBitDataStore.edit { it[KEY_REPLAYGAIN_PREVENT_CLIPPING] = enabled }
     }
 
+    suspend fun setReplayGainNeonPriority(priority: ReplayGainNeonPriority) {
+        context.pureBitDataStore.edit { it[KEY_REPLAYGAIN_NEON_PRIORITY] = priority.name }
+    }
+
     companion object {
         private const val AUTH_PREFIX = "auth_base_"
         private const val OPENSUBSONIC_PREFIX = "opensubsonic_creds_"
@@ -461,5 +489,6 @@ class PureBitPreferences(private val context: Context) {
         private val KEY_REPLAYGAIN_MODE = stringPreferencesKey("replaygain_mode")
         private val KEY_REPLAYGAIN_PREAMP_DB = floatPreferencesKey("replaygain_preamp_db")
         private val KEY_REPLAYGAIN_PREVENT_CLIPPING = booleanPreferencesKey("replaygain_prevent_clipping")
+        private val KEY_REPLAYGAIN_NEON_PRIORITY = stringPreferencesKey("rg_neon_priority")
     }
 }

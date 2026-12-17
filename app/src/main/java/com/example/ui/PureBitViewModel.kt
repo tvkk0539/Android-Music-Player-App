@@ -15,8 +15,10 @@ import androidx.lifecycle.viewModelScope
 import com.example.PureBitApplication
 import com.example.audio.PlaybackUiState
 import com.example.audio.SignalPathState
+import com.example.audio.r128.PendingReplayGainAnalysisPrompt
 import com.example.audio.r128.ReplayGainAlbumPassMode
 import com.example.audio.r128.ReplayGainAnalysisUiState
+import com.example.audio.r128.ReplayGainPromptController
 import com.example.cloud.DriveAuthOutcome
 import com.example.cloud.DriveUnauthorizedException
 import com.example.cloud.DriveVaultSnapshot
@@ -34,6 +36,7 @@ import com.example.data.prefs.AudioEngineSettings
 import com.example.data.prefs.BufferProfile
 import com.example.data.prefs.LibraryWorkspaceMode
 import com.example.data.prefs.ReplayGainMode
+import com.example.data.prefs.ReplayGainNeonPriority
 import com.example.data.vault.StagedVaultBackup
 import com.example.data.vault.VaultHistoryEntryWithTrack
 import com.example.data.vault.VaultPlaylistWithCount
@@ -276,6 +279,13 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
 
     private val _pendingFavoriteRemoval = MutableStateFlow<PendingFavoriteRemoval?>(null)
     val pendingFavoriteRemoval: StateFlow<PendingFavoriteRemoval?> = _pendingFavoriteRemoval.asStateFlow()
+
+    private val replayGainPromptController = ReplayGainPromptController(
+        coordinator = replayGainAnalysisCoordinator,
+        scope = viewModelScope,
+        loadAlbumTracks = { albumName -> repository.getAlbumTracksWithDownloads(albumName) }
+    )
+    val pendingReplayGainPrompt: StateFlow<PendingReplayGainAnalysisPrompt?> = replayGainPromptController.pendingPrompt
 
     private val _googleDriveUi = MutableStateFlow(GoogleDriveUiState())
     val googleDriveUi: StateFlow<GoogleDriveUiState> = _googleDriveUi.asStateFlow()
@@ -1082,6 +1092,10 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
 
     fun setReplayGainPreventClipping(enabled: Boolean) {
         viewModelScope.launch { repository.setReplayGainPreventClipping(enabled) }
+    }
+
+    fun setReplayGainNeonPriority(priority: ReplayGainNeonPriority) {
+        viewModelScope.launch { repository.setReplayGainNeonPriority(priority) }
     }
 
     // Crash Reports & Diagnostics
@@ -2049,11 +2063,11 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
     // -------------------------------------------------------------------------
 
     fun analyzeTrackReplayGain(trackWithDownload: TrackWithDownload) {
-        replayGainAnalysisCoordinator.analyzeSingleTrack(trackWithDownload)
+        replayGainPromptController.requestTrackAnalysis(trackWithDownload)
     }
 
     fun analyzeVaultTrackReplayGain(resolvedTrack: VaultResolvedTrack) {
-        replayGainAnalysisCoordinator.analyzeVaultTrack(resolvedTrack)
+        replayGainPromptController.requestVaultTrackAnalysis(resolvedTrack)
     }
 
     fun analyzeAlbumReplayGain(
@@ -2061,28 +2075,34 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
         albumTracks: List<TrackWithDownload> = emptyList(),
         mode: ReplayGainAlbumPassMode = ReplayGainAlbumPassMode.MISSING_FIRST_PRIORITIZED
     ) {
-        viewModelScope.launch {
-            val resolvedTracks = withContext(Dispatchers.IO) {
-                if (albumTracks.isNotEmpty()) {
-                    albumTracks
-                } else {
-                    repository.getAlbumTracksWithDownloads(albumName)
-                }
-            }
-            replayGainAnalysisCoordinator.analyzeAlbum(
-                albumName = albumName,
-                albumTracks = resolvedTracks,
-                expectedTotalTrackCount = resolvedTracks.size,
-                mode = mode
-            )
-        }
+        replayGainPromptController.requestAlbumAnalysis(
+            albumName = albumName,
+            albumTracks = albumTracks,
+            mode = mode
+        )
     }
 
     fun analyzeVaultAlbumReplayGain(
         album: VaultResolvedAlbum,
         mode: ReplayGainAlbumPassMode = ReplayGainAlbumPassMode.MISSING_FIRST_PRIORITIZED
     ) {
-        replayGainAnalysisCoordinator.analyzeVaultAlbum(album = album, mode = mode)
+        replayGainPromptController.requestVaultAlbumAnalysis(album = album, mode = mode)
+    }
+
+    fun confirmPendingReplayGainSingleTrack() {
+        replayGainPromptController.confirmSingleTrack()
+    }
+
+    fun confirmPendingReplayGainMissingOnly() {
+        replayGainPromptController.confirmMissingOnlyAlbum()
+    }
+
+    fun confirmPendingReplayGainFullAlbum() {
+        replayGainPromptController.confirmFullAlbum()
+    }
+
+    fun dismissPendingReplayGainPrompt() {
+        replayGainPromptController.dismiss()
     }
 
     fun cancelReplayGainAnalysis() {

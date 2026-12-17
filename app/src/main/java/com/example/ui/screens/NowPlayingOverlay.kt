@@ -107,6 +107,8 @@ import com.example.data.local.PlaylistWithCount
 import com.example.data.local.SourceType
 import com.example.data.local.TrackEntity
 import com.example.data.local.TrackOrigin
+import com.example.data.local.TrackWithDownload
+import com.example.data.prefs.ReplayGainNeonPriority
 import com.example.data.vault.VaultTrackEntity
 import com.example.source.ExternalAudioResolver
 import com.example.source.opensubsonic.OpenSubsonicDownloadResolver
@@ -234,6 +236,7 @@ fun FullNowPlayingOverlay(
     isActiveFavorite: Boolean,
     activeTrackSource: MediaSourceEntity? = null,
     matchedVaultTrack: VaultTrackEntity? = null,
+    neonPriority: ReplayGainNeonPriority = ReplayGainNeonPriority.PREFER_NEON_SERVER,
     replayGainAnalysisState: ReplayGainAnalysisUiState = ReplayGainAnalysisUiState(),
     onAnalyzeTrackReplayGain: () -> Unit = {},
     onAnalyzeAlbumReplayGain: () -> Unit = {},
@@ -1157,6 +1160,7 @@ fun FullNowPlayingOverlay(
                 isInVault = isInVault,
                 source = activeTrackSource,
                 matchedVaultTrack = matchedVaultTrack,
+                neonPriority = neonPriority,
                 isAnalyzingReplayGain = replayGainAnalysisState.isRunning,
                 onAnalyzeReplayGain = if (current.isOfflineReady) {
                     { onAnalyzeTrackReplayGain() }
@@ -1497,10 +1501,11 @@ fun SignalPathBottomSheet(
             }
 
             val rgDecision = signalPath.replayGainDecision
+            val effectiveBadge = rgDecision.provenanceBadgeLabel ?: rgDecision.provenance.shortBadge
             val rgDisplayValue = if (rgDecision.provenance != ReplayGainSource.NONE &&
-                !rgDecision.signalStageLabel.contains(rgDecision.provenance.shortBadge)
+                !rgDecision.signalStageLabel.contains(effectiveBadge)
             ) {
-                "${rgDecision.signalStageLabel} · ${rgDecision.provenance.shortBadge}"
+                "${rgDecision.signalStageLabel} · $effectiveBadge"
             } else {
                 rgDecision.signalStageLabel
             }
@@ -1510,6 +1515,7 @@ fun SignalPathBottomSheet(
             SignalStageRow(
                 stageLabel = "03 · REPLAYGAIN DSP",
                 value = rgDisplayValue,
+                subtitle = rgDecision.selectionReason.takeIf { it.isNotBlank() },
                 dotColor = replayGainDotColor,
                 modifier = Modifier.testTag("signal_path_replaygain_stage")
             )
@@ -1543,6 +1549,7 @@ private fun SignalStageRow(
     stageLabel: String,
     value: String,
     dotColor: androidx.compose.ui.graphics.Color,
+    subtitle: String? = null,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalPureBitColors.current
@@ -1563,9 +1570,16 @@ private fun SignalStageRow(
                     .background(dotColor)
             )
             Spacer(modifier = Modifier.width(12.dp))
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(text = stageLabel, style = MonoSpecStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(text = value, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
