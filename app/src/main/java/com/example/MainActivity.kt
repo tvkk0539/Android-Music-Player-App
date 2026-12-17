@@ -179,6 +179,7 @@ fun PureBitAppShell(
     val albums by viewModel.albums.collectAsStateWithLifecycle()
     val artists by viewModel.artists.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val historyItems by viewModel.historyItems.collectAsStateWithLifecycle()
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     val signalPath by viewModel.signalPathState.collectAsStateWithLifecycle()
@@ -193,6 +194,7 @@ fun PureBitAppShell(
     val vaultAlbums by viewModel.vaultAlbums.collectAsStateWithLifecycle()
     val vaultArtists by viewModel.vaultArtists.collectAsStateWithLifecycle()
     val vaultPlaylists by viewModel.vaultPlaylists.collectAsStateWithLifecycle()
+    val vaultHistoryItems by viewModel.vaultHistoryItems.collectAsStateWithLifecycle()
     val vaultSummary by viewModel.vaultReconciliationSummary.collectAsStateWithLifecycle()
     val vaultBackupUi by viewModel.vaultBackupUi.collectAsStateWithLifecycle()
     val vaultTrackManageState by viewModel.vaultTrackManageState.collectAsStateWithLifecycle()
@@ -489,11 +491,13 @@ fun PureBitAppShell(
                                 albums = albums,
                                 artists = artists,
                                 playlists = playlists,
+                                historyItems = historyItems,
                                 vaultSignatures = vaultSignatures,
                                 resolvedVaultTracks = resolvedVaultTracks,
                                 vaultAlbums = vaultAlbums,
                                 vaultArtists = vaultArtists,
                                 vaultPlaylists = vaultPlaylists,
+                                vaultHistoryItems = vaultHistoryItems,
                                 vaultSummary = vaultSummary,
                                 currentTrackId = playback.currentTrack?.track?.id,
                                 signalPath = signalPath,

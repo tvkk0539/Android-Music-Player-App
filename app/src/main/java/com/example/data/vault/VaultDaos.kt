@@ -170,6 +170,9 @@ interface VaultHistoryDao {
     @Query("SELECT * FROM vault_playback_history ORDER BY played_at DESC, vault_track_id ASC LIMIT :limit")
     fun observeVaultHistory(limit: Int = MAX_VAULT_HISTORY_ENTRIES): Flow<List<VaultHistoryEntryWithTrack>>
 
+    @Query("SELECT COUNT(*) FROM vault_playback_history")
+    suspend fun getHistoryCount(): Int
+
     @Query("SELECT play_count FROM vault_playback_history WHERE vault_track_id = :vaultTrackId LIMIT 1")
     suspend fun getPlayCount(vaultTrackId: String): Int?
 

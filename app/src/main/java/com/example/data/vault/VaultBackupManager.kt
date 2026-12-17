@@ -241,10 +241,11 @@ class VaultBackupManager(
                         copyFileWithSync(staged.stagedFile, liveFile)
                         deleteSidecarFiles(liveFile)
 
-                        // Verify Room opens and reads the restored database cleanly
+                        // Verify Room opens and reads all v3 Vault tables (including migrated v1/v2 history) cleanly
                         val reopened = PureBitVaultDatabase.getInstance(appContext)
                         reopened.vaultTrackDao().getAllVaultTracksOnce()
                         reopened.vaultPlaylistDao().observeVaultPlaylistsWithCounts()
+                        reopened.vaultHistoryDao().getHistoryCount()
 
                         // Trigger reactive UI hot-reload across the whole app
                         vaultRepository.notifyDatabaseReplaced()

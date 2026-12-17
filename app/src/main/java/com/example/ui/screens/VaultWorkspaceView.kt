@@ -78,14 +78,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.audio.PlaybackUiState
+import com.example.audio.SignalPathState
+import com.example.data.local.MediaSourceEntity
 import com.example.data.local.TrackWithDownload
 import com.example.data.local.VaultMatchStatus
+import com.example.data.vault.VaultHistoryEntryWithTrack
 import com.example.data.vault.VaultPlaylistWithCount
 import com.example.data.vault.VaultReconciliationSummary
 import com.example.data.vault.VaultResolvedAlbum
 import com.example.data.vault.VaultResolvedArtist
 import com.example.data.vault.VaultResolvedTrack
 import com.example.data.vault.VaultTrackEntity
+import com.example.ui.LyricsUiState
 import com.example.ui.PureBitViewModel
 import com.example.ui.components.AlbumArtwork
 import com.example.ui.components.AudioSpecBadge
@@ -98,7 +103,8 @@ private enum class VaultTab(val label: String) {
     ALBUMS("Albums"),
     ARTISTS("Artists"),
     PLAYLISTS("Playlists"),
-    FAVORITES("Favorites")
+    FAVORITES("Favorites"),
+    HISTORY("History")
 }
 
 private enum class VaultAvailabilityFilter(val label: String) {
@@ -131,11 +137,15 @@ fun VaultWorkspaceView(
     vaultAlbums: List<VaultResolvedAlbum>,
     vaultArtists: List<VaultResolvedArtist>,
     vaultPlaylists: List<VaultPlaylistWithCount>,
+    vaultHistoryItems: List<VaultHistoryEntryWithTrack> = emptyList(),
     summary: VaultReconciliationSummary,
     allLocalTracks: List<TrackWithDownload>,
+    sources: List<MediaSourceEntity> = emptyList(),
     currentTrackId: String?,
+    signalPath: SignalPathState = SignalPathState(),
     onSwitchToAllLibrary: () -> Unit,
     onOpenVaultReview: () -> Unit,
+    onOpenSignalPath: () -> Unit = {},
     bottomContentPadding: Dp
 ) {
     val ext = LocalPureBitColors.current
@@ -146,6 +156,7 @@ fun VaultWorkspaceView(
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var trackForPlaylistPicker by remember { mutableStateOf<VaultTrackEntity?>(null) }
     var trackForManualLinker by remember { mutableStateOf<VaultTrackEntity?>(null) }
+    var trackForVaultInfo by remember { mutableStateOf<VaultHistoryUiEntry?>(null) }
 
     BackHandler(enabled = drilldown != null) {
         drilldown = null
@@ -172,6 +183,10 @@ fun VaultWorkspaceView(
         }
     }
 
+    val filteredVaultHistory = remember(vaultHistoryItems, resolvedTracks, searchQuery) {
+        joinAndFilterVaultHistory(vaultHistoryItems, resolvedTracks, searchQuery)
+    }
+
     val activeDrilldown = drilldown
     if (activeDrilldown != null) {
         VaultDrilldownView(
@@ -184,7 +199,7 @@ fun VaultWorkspaceView(
             onOpenVaultReview = onOpenVaultReview,
             bottomContentPadding = bottomContentPadding
         )
-    } else if (resolvedTracks.isEmpty() && vaultPlaylists.isEmpty()) {
+    } else if (resolvedTracks.isEmpty() && vaultPlaylists.isEmpty() && vaultHistoryItems.isEmpty()) {
         VaultEmptyWorkspaceState(onSwitchToAllLibrary = onSwitchToAllLibrary)
     } else {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -243,8 +258,8 @@ fun VaultWorkspaceView(
                 }
             }
 
-            // Search + Availability Filter Chips (Tracks & Favorites)
-            if (selectedTab == VaultTab.TRACKS || selectedTab == VaultTab.FAVORITES) {
+            // Search (Tracks, Favorites & History) + Availability Filter Chips (Tracks & Favorites)
+            if (selectedTab == VaultTab.TRACKS || selectedTab == VaultTab.FAVORITES || selectedTab == VaultTab.HISTORY) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
@@ -265,22 +280,24 @@ fun VaultWorkspaceView(
                         .testTag("vault_search_field")
                 )
 
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(bottom = 8.dp)
-                ) {
-                    items(VaultAvailabilityFilter.entries) { filter ->
-                        FilterChip(
-                            selected = activeFilter == filter,
-                            onClick = { activeFilter = filter },
-                            label = { Text(filter.label) },
-                            modifier = Modifier.testTag("vault_chip_${filter.name.lowercase()}"),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ext.hiResGoldContainer,
-                                selectedLabelColor = ext.hiResGold
+                if (selectedTab == VaultTab.TRACKS || selectedTab == VaultTab.FAVORITES) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    ) {
+                        items(VaultAvailabilityFilter.entries) { filter ->
+                            FilterChip(
+                                selected = activeFilter == filter,
+                                onClick = { activeFilter = filter },
+                                label = { Text(filter.label) },
+                                modifier = Modifier.testTag("vault_chip_${filter.name.lowercase()}"),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = ext.hiResGoldContainer,
+                                    selectedLabelColor = ext.hiResGold
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }
@@ -515,6 +532,34 @@ fun VaultWorkspaceView(
                         }
                     }
                 }
+
+                VaultTab.HISTORY -> {
+                    val scopedVaultEntries = remember(filteredVaultHistory) {
+                        filteredVaultHistory.map {
+                            VaultHistoryEntryWithTrack(history = it.history, vaultTrack = it.vaultTrack)
+                        }
+                    }
+                    VaultHistoryTabContent(
+                        allVaultHistoryCount = vaultHistoryItems.size,
+                        filteredHistory = filteredVaultHistory,
+                        currentTrackId = currentTrackId,
+                        onPlayEntry = { entry ->
+                            viewModel.playFromVaultHistory(
+                                vaultTrackId = entry.vaultTrack.vaultId,
+                                scopedEntries = scopedVaultEntries
+                            )
+                        },
+                        onToggleFavorite = { vt -> viewModel.toggleVaultTrackFavorite(vt) },
+                        onAddToVaultPlaylist = { vt -> trackForPlaylistPicker = vt },
+                        onInspectInfo = { entry -> trackForVaultInfo = entry },
+                        onLinkManually = { vt -> trackForManualLinker = vt },
+                        onOpenReview = onOpenVaultReview,
+                        onRemoveEntry = { vt -> viewModel.removeVaultHistoryItem(vt.vaultId, vt.title) },
+                        onClearAllVaultHistory = { viewModel.clearVaultHistory() },
+                        bottomContentPadding = bottomContentPadding,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
@@ -648,6 +693,38 @@ fun VaultWorkspaceView(
             },
             onDismiss = { trackForManualLinker = null }
         )
+    }
+
+    val infoTarget = trackForVaultInfo
+    if (infoTarget != null) {
+        val matchedTrack = infoTarget.resolved?.matchedTrack
+        if (matchedTrack != null) {
+            val playbackSnapshot by viewModel.playbackState.collectAsState()
+            val lyricsSnapshot by viewModel.lyricsState.collectAsState()
+            val isTargetCurrent = matchedTrack.track.id == currentTrackId
+            val detailsSource = remember(matchedTrack.track.sourceId, sources) {
+                sources.firstOrNull { it.id == matchedTrack.track.sourceId }
+            }
+            TrackDetailsBottomSheet(
+                current = matchedTrack,
+                playback = if (isTargetCurrent) playbackSnapshot else PlaybackUiState(),
+                signalPath = signalPath,
+                lyricsState = if (isTargetCurrent) lyricsSnapshot else LyricsUiState(),
+                isInVault = true,
+                source = detailsSource,
+                onInspectSignalPath = {
+                    trackForVaultInfo = null
+                    onOpenSignalPath()
+                },
+                onDismiss = { trackForVaultInfo = null }
+            )
+        } else {
+            VaultPortableTrackInfoSheet(
+                entry = infoTarget,
+                onLinkManually = { trackForManualLinker = infoTarget.vaultTrack },
+                onDismiss = { trackForVaultInfo = null }
+            )
+        }
     }
 }
 

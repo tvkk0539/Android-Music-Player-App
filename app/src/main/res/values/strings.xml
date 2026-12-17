@@ -152,7 +152,7 @@
     <string name="system_stat_cloud">CLOUD</string>
     <string name="system_rescan_all">Rescan All Local &amp; Cloud Sources</string>
     <string name="system_about_section">PUREBIT ARCHITECTURE &amp; RUNTIME</string>
-    <string name="system_about_dual_db">Dual-Database Isolation: Local Index (v4) · Portable Vault (v2)</string>
+    <string name="system_about_dual_db">Dual-Database Isolation: Local Index (v5) · Portable Vault (v3)</string>
     <string name="system_bit_perfect_os_ready">Android 14+ Bit-Perfect HAL Ready</string>
     <string name="system_standard_os_hal">Standard Android Audio HAL</string>
 
@@ -221,4 +221,31 @@
     <string name="opensubsonic_inspector_star_sync_pending">%1$d QUEUED FOR NEXT SYNC</string>
     <string name="opensubsonic_inspector_collection_badge">COLLECTION</string>
     <string name="cd_album_edition_badge">Edition: %1$s</string>
+
+    <!-- Dual-Database Playback History -->
+    <string name="library_tab_history">History</string>
+    <string name="history_clear_action">Clear History</string>
+    <string name="history_clear_dialog_title">Clear Playback History?</string>
+    <string name="history_clear_dialog_message">Removes all tracks from your Library listening history. Your audio files, Favorites, Playlists, and My Vault history are untouched.</string>
+    <string name="history_empty_title">No Playback History Yet</string>
+    <string name="history_empty_subtitle">Tracks you play from local folders, OpenSubsonic, WebDAV, or offline downloads appear here immediately—up to 200 recent plays so you never miss a discovery.</string>
+    <string name="history_filtered_empty_title">No Matching History</string>
+    <string name="history_filtered_empty_subtitle">Adjust your source filter or search query to reveal earlier plays.</string>
+    <string name="cd_clear_history">Clear playback history</string>
+    <string name="cd_remove_history_entry">Remove from history</string>
+    <string name="cd_history_offline_ready">Available offline</string>
+    <string name="cd_history_cloud_stream">Cloud stream</string>
+    <string name="cd_history_local_file">Local audio file</string>
+    <string name="cd_history_options">History item options</string>
+    <string name="vault_history_clear_dialog_title">Clear Vault History?</string>
+    <string name="vault_history_clear_dialog_message">Removes all listening logs from My Vault history. Your curated Vault tracks, playlists, favorites, and Library history are untouched.</string>
+    <string name="vault_history_empty_title">No Vault History Yet</string>
+    <string name="vault_history_empty_subtitle">Tracks saved to My Vault appear here immediately when you stream or listen offline—backed up safely inside your portable Vault.</string>
+    <string name="vault_history_filtered_empty_title">No Matching Vault History</string>
+    <string name="vault_history_filtered_empty_subtitle">Clear or adjust your Vault search query to see earlier curated plays.</string>
+    <string name="cd_vault_history_options">Vault history item options</string>
+    <string name="cd_vault_delivery_stream">Played via cloud stream</string>
+    <string name="cd_vault_delivery_offline">Played from offline download</string>
+    <string name="cd_vault_delivery_local">Played from local audio file</string>
+    <string name="cd_vault_delivery_vault">Curated Vault play</string>
 </resources>

@@ -72,22 +72,26 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.audio.PlaybackUiState
 import com.example.audio.SignalPathState
 import com.example.data.local.AlbumSummary
 import com.example.data.local.ArtistSummary
 import com.example.data.local.MediaSourceEntity
+import com.example.data.local.PlaybackHistoryItem
 import com.example.data.local.PlaylistWithCount
 import com.example.data.local.SourceType
 import com.example.data.local.TrackEntity
 import com.example.data.local.TrackOrigin
 import com.example.data.local.TrackWithDownload
 import com.example.data.prefs.LibraryWorkspaceMode
+import com.example.data.vault.VaultHistoryEntryWithTrack
 import com.example.data.vault.VaultPlaylistWithCount
 import com.example.data.vault.VaultReconciliationSummary
 import com.example.data.vault.VaultResolvedAlbum
 import com.example.data.vault.VaultResolvedArtist
 import com.example.data.vault.VaultResolvedTrack
 import com.example.source.ScanProgress
+import com.example.ui.LyricsUiState
 import com.example.ui.PureBitViewModel
 import com.example.ui.components.AlbumArtwork
 import com.example.ui.components.AlbumEditionPill
@@ -102,7 +106,8 @@ private enum class LibraryTab(val label: String) {
     ALBUMS("Albums"),
     ARTISTS("Artists"),
     PLAYLISTS("Playlists"),
-    FAVORITES("Favorites")
+    FAVORITES("Favorites"),
+    HISTORY("History")
 }
 
 private enum class QualityFilter(val label: String) {
@@ -130,11 +135,13 @@ fun LibraryScreen(
     albums: List<AlbumSummary>,
     artists: List<ArtistSummary>,
     playlists: List<PlaylistWithCount>,
+    historyItems: List<PlaybackHistoryItem> = emptyList(),
     vaultSignatures: Set<String>,
     resolvedVaultTracks: List<VaultResolvedTrack>,
     vaultAlbums: List<VaultResolvedAlbum>,
     vaultArtists: List<VaultResolvedArtist>,
     vaultPlaylists: List<VaultPlaylistWithCount>,
+    vaultHistoryItems: List<VaultHistoryEntryWithTrack> = emptyList(),
     vaultSummary: VaultReconciliationSummary,
     currentTrackId: String?,
     signalPath: SignalPathState,
@@ -153,6 +160,7 @@ fun LibraryScreen(
     var drilldown by remember { mutableStateOf<LibraryDrilldown?>(null) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var trackForPlaylistPicker by remember { mutableStateOf<TrackEntity?>(null) }
+    var trackForDetailsSheet by remember { mutableStateOf<TrackWithDownload?>(null) }
 
     val sourceFilterOptions = remember(sources) { buildLibrarySourceFilterOptions(sources) }
     LaunchedEffect(sourceFilterOptions) {
@@ -206,6 +214,10 @@ fun LibraryScreen(
         }
     }
 
+    val filteredHistory = remember(historyItems, activeSourceFilter, searchQuery) {
+        filterLibraryHistory(historyItems, activeSourceFilter, searchQuery)
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         // Editorial Top Header
         Row(
@@ -255,11 +267,15 @@ fun LibraryScreen(
                 vaultAlbums = vaultAlbums,
                 vaultArtists = vaultArtists,
                 vaultPlaylists = vaultPlaylists,
+                vaultHistoryItems = vaultHistoryItems,
                 summary = vaultSummary,
                 allLocalTracks = allTracks,
+                sources = sources,
                 currentTrackId = currentTrackId,
+                signalPath = signalPath,
                 onSwitchToAllLibrary = { onWorkspaceModeChange(LibraryWorkspaceMode.ALL_LIBRARY) },
                 onOpenVaultReview = onOpenVaultReview,
+                onOpenSignalPath = onOpenSignalPath,
                 bottomContentPadding = bottomContentPadding
             )
             return
@@ -843,6 +859,28 @@ fun LibraryScreen(
                         }
                     }
                 }
+
+                LibraryTab.HISTORY -> {
+                    LibraryHistoryTabContent(
+                        allHistoryCount = historyItems.size,
+                        filteredHistory = filteredHistory,
+                        currentTrackId = currentTrackId,
+                        vaultSignatures = vaultSignatures,
+                        isTrackInVault = viewModel::isTrackInVault,
+                        onPlayHistoryItem = { item ->
+                            viewModel.playFromHistory(item.entry.historyKey, filteredHistory)
+                        },
+                        onToggleFavorite = viewModel::toggleFavorite,
+                        onToggleVault = viewModel::toggleTrackInVault,
+                        onAddToPlaylist = { trackForPlaylistPicker = it },
+                        onDownload = viewModel::enqueueDownload,
+                        onInspectDetails = { trackForDetailsSheet = it },
+                        onRemoveHistoryEntry = viewModel::removeHistoryItem,
+                        onClearAllHistory = viewModel::clearLibraryHistory,
+                        bottomContentPadding = bottomContentPadding,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
@@ -963,6 +1001,29 @@ fun LibraryScreen(
                 Spacer(modifier = Modifier.height(24.dp))
             }
         }
+    }
+
+    val detailsTarget = trackForDetailsSheet
+    if (detailsTarget != null) {
+        val playbackSnapshot by viewModel.playbackState.collectAsState()
+        val lyricsSnapshot by viewModel.lyricsState.collectAsState()
+        val isTargetCurrent = detailsTarget.track.id == currentTrackId
+        val detailsSource = remember(detailsTarget.track.sourceId, sources) {
+            sources.firstOrNull { it.id == detailsTarget.track.sourceId }
+        }
+        TrackDetailsBottomSheet(
+            current = detailsTarget,
+            playback = if (isTargetCurrent) playbackSnapshot else PlaybackUiState(),
+            signalPath = signalPath,
+            lyricsState = if (isTargetCurrent) lyricsSnapshot else LyricsUiState(),
+            isInVault = viewModel.isTrackInVault(detailsTarget.track, vaultSignatures),
+            source = detailsSource,
+            onInspectSignalPath = {
+                trackForDetailsSheet = null
+                onOpenSignalPath()
+            },
+            onDismiss = { trackForDetailsSheet = null }
+        )
     }
 }
 

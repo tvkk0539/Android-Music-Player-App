@@ -1,6 +1,6 @@
 # PureBit Dual-Database Playback History & `qualityBadge` — Architecture Blueprint
 
-> **Status:** In Progress (2 of 4 Phases Complete)  
+> **Status:** Complete (4 of 4 Phases Complete)  
 > **Owner:** PureBit Architecture  
 > **Charter:** Governed by root `/AGENTS.md`  
 > **Builds On:** `/docs/VAULT_BLUEPRINT.md`, `/docs/NEON_ARCHIVE_OPENSUBSONIC_BLUEPRINT.md`, `/docs/NEON_ARCHIVE_QOL_BLUEPRINT.md`  
@@ -143,17 +143,17 @@
 - **Verification Gate:** `compile_applet` + targeted unit tests pass cleanly.
 
 ### Phase 3 — Library `History` Tab UI (Quick Actions for Missed Discoveries)
-- [ ] Add `HISTORY("History")` to `LibraryTab` inside `LibraryScreen.kt` (`ScrollableTabRow`) with `testTag("library_tab_history")`.
-- [ ] Render Library History rows showing live/snapshot artwork, Title, Artist · Album, `AudioSpecBadge`, relative/clock `playedAt` timestamp (`MonoSpecStyle`), `playCount` pill (when >1), source indicator (`Local` / `Cloud` / `Offline Ready`), plus 1-tap **Play** (from history queue), **Favorite**, **Save to Vault**, **Add to Playlist**, **Remove from History**, and a top header **"Clear History"** button with confirmation dialog.
-- [ ] Respect active `LibrarySourceFilter` & `searchQuery` cleanly, and provide an informative editorial empty state when no history exists yet.
-- [ ] Add Robolectric / JVM tests covering source-filter & search scoping of Library history items and fallback rendering for missing/rescan-removed snapshot rows.
+- [x] Add `HISTORY("History")` to `LibraryTab` inside `LibraryScreen.kt` (`ScrollableTabRow`) with `testTag("library_tab_history")`.
+- [x] Render Library History rows showing live/snapshot artwork, Title, Artist · Album, `AudioSpecBadge`, relative/clock `playedAt` timestamp (`MonoSpecStyle`), `playCount` pill (when >1), source indicator (`Local` / `Cloud` / `Offline Ready`), plus 1-tap **Play** (from history queue), **Favorite**, **Save to Vault**, **Add to Playlist**, **Remove from History**, and a top header **"Clear History"** button with confirmation dialog.
+- [x] Respect active `LibrarySourceFilter` & `searchQuery` cleanly, and provide an informative editorial empty state when no history exists yet.
+- [x] Add Robolectric / JVM tests covering source-filter & search scoping of Library history items and fallback rendering for missing/rescan-removed snapshot rows.
 - **Verification Gate:** `compile_applet` + targeted tests pass cleanly.
 
 ### Phase 4 — My Vault `History` Tab UI & End-to-End Verification
-- [ ] Add `HISTORY("History")` to `VaultTab` inside `VaultWorkspaceView.kt` (`testTag("vault_tab_history")`).
-- [ ] Render portable Vault History entries resolved against live `resolvedTracks` (showing `STREAM` / `OFFLINE` / `LOCAL` delivery badge, `MISSING` dimmed state with 1-tap `Link` when unlinked on a new device, played timestamp, `playCount`, 1-tap **Play**, **Favorite**, **Add to Vault Playlist**, **Track Info**, and **Clear Vault History**).
-- [ ] Ensure `VaultBackupManager` & Google Drive sync handle `purebit_vault.db` v3 seamlessly (`SCHEMA_TAG = "purebit_vault_v3"`, zero path columns verified).
-- [ ] Update `/AGENTS.md` (library DB v5, vault DB v3, blueprint registry) and mark `/docs/PLAYBACK_HISTORY_AND_QUALITY_BADGE_BLUEPRINT.md` `Complete (4 of 4 Phases Complete)`.
+- [x] Add `HISTORY("History")` to `VaultTab` inside `VaultWorkspaceView.kt` (`testTag("vault_tab_history")`).
+- [x] Render portable Vault History entries resolved against live `resolvedTracks` (showing `STREAM` / `OFFLINE` / `LOCAL` delivery badge, `MISSING` dimmed state with 1-tap `Link` when unlinked on a new device, played timestamp, `playCount`, 1-tap **Play**, **Favorite**, **Add to Vault Playlist**, **Track Info**, and **Clear Vault History**).
+- [x] Ensure `VaultBackupManager` & Google Drive sync handle `purebit_vault.db` v3 seamlessly (`SCHEMA_TAG = "purebit_vault_v3"`, zero path columns verified).
+- [x] Update `/AGENTS.md` (library DB v5, vault DB v3, blueprint registry) and mark `/docs/PLAYBACK_HISTORY_AND_QUALITY_BADGE_BLUEPRINT.md` `Complete (4 of 4 Phases Complete)`.
 - **Verification Gate:** Full `compile_applet` + full PureBit JVM unit test suite pass cleanly.
 
 ---
@@ -165,3 +165,5 @@
 | 2026-12-16 | Blueprint | Draft | Discussed and locked all 5 user requirements: immediate play-start recording (streaming-app feel), Move-to-Top 200-track rolling cap across both `purebit_library.db` (v5) and `purebit_vault.db` (v3, zero paths), dedicated `History` tabs in Library & My Vault, and consolidated `forensics_quality_badge` persistence + Track Details display. |
 | 2026-12-16 | Phase 1 | Complete | Added `forensics_quality_badge` & `playback_history` in `PureBitDatabase` v5 (`MIGRATION_4_5`), `vault_playback_history` (zero path columns) in `PureBitVaultDatabase` v3 (`MIGRATION_2_3`, `SCHEMA_TAG = "purebit_vault_v3"`), repository/mapper wiring, and Room-validated Robolectric migration + 200-cap tests in `PlaybackHistoryPhase1Test`. |
 | 2026-12-16 | Phase 2 | Complete | Added `QUALITY BADGE` tile & clipboard summary output in `TrackDetailsSheet`, built deterministic `PlaybackStartTracker` + `PlaybackHistoryCoordinator` for immediate asynchronous dual-DB play-start logging (deduplicating pause/resume, ignoring cold-start restores & external URIs, resolving manual Vault pins & portable `deliveryMode`), exposed `PureBitViewModel` history flows/actions, and verified via `PlaybackHistoryPhase2Test`. |
+| 2026-12-16 | Phase 3 | Complete | Added `History` tab to `LibraryScreen`, built modular `PlaybackHistoryComponents` (live + rescan-removed `NOT INDEXED` snapshot fallback rows, relative/clock played timestamps, `playCount` pill, quick Favorite/Vault/Playlist/Download/Details/Remove actions, confirmed Clear History dialog, active source filter & search scoping, and editorial empty states), and verified via Robolectric unit + Compose UI tests in `PlaybackHistoryPhase3Test`. |
+| 2026-12-16 | Phase 4 | Complete | Added `History` tab to `VaultWorkspaceView` backed by `VaultHistoryComponents` (`STREAM`/`OFFLINE`/`LOCAL`/`VAULT` delivery pills, `MISSING` + 1-tap `Link`, `REVIEW` handling, timestamps, `playCount` pills, Favorite/Playlist/Track Info/Remove/Clear actions, `VaultPortableTrackInfoSheet` for unlinked tracks), hardened `VaultBackupManager` v3 restore verification, updated `AGENTS.md`, and passed all unit/Compose/backup verification tests in `PlaybackHistoryPhase4Test` and full suite. |
