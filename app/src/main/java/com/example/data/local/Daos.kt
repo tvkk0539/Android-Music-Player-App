@@ -222,6 +222,9 @@ interface VaultLinkDao {
     @Query("SELECT * FROM vault_track_links WHERE vault_track_id = :vaultTrackId LIMIT 1")
     suspend fun getLinkByVaultId(vaultTrackId: String): VaultTrackLinkEntity?
 
+    @Query("SELECT * FROM vault_track_links WHERE local_track_id = :localTrackId LIMIT 1")
+    suspend fun getLinkByLocalTrackId(localTrackId: String): VaultTrackLinkEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertLink(link: VaultTrackLinkEntity)
 

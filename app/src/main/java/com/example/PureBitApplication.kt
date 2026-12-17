@@ -6,6 +6,7 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.audio.PlaybackController
+import com.example.audio.PlaybackHistoryCoordinator
 import com.example.audio.UsbDacAudioController
 import com.example.cloud.GoogleDriveAuthManager
 import com.example.cloud.GoogleDriveVaultClient
@@ -52,6 +53,8 @@ class PureBitApplication : Application(), ImageLoaderFactory {
     lateinit var okHttpClient: OkHttpClient
         private set
     lateinit var usbDacAudioController: UsbDacAudioController
+        private set
+    lateinit var playbackHistoryCoordinator: PlaybackHistoryCoordinator
         private set
     lateinit var playbackController: PlaybackController
         private set
@@ -113,7 +116,17 @@ class PureBitApplication : Application(), ImageLoaderFactory {
             .build()
 
         usbDacAudioController = UsbDacAudioController(this)
-        playbackController = PlaybackController(this, repository, usbDacAudioController)
+        playbackHistoryCoordinator = PlaybackHistoryCoordinator(
+            repository = repository,
+            vaultRepository = vaultRepository,
+            scope = appScope
+        )
+        playbackController = PlaybackController(
+            context = this,
+            repository = repository,
+            usbDacAudioController = usbDacAudioController,
+            onTrackPlaybackStarted = { track -> playbackHistoryCoordinator.onTrackPlaybackStarted(track) }
+        )
         localFolderScanner = LocalFolderScanner(this, repository)
         webDavClient = WebDavClient(okHttpClient, repository)
         directUrlImporter = DirectUrlImporter(okHttpClient, webDavClient, repository)

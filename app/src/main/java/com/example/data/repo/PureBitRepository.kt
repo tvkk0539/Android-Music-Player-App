@@ -21,6 +21,7 @@ import com.example.data.prefs.AudioEngineSettings
 import com.example.data.prefs.BufferProfile
 import com.example.data.prefs.LibraryWorkspaceMode
 import com.example.data.prefs.PureBitPreferences
+import com.example.source.ExternalAudioResolver
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.io.File
@@ -337,7 +338,7 @@ class PureBitRepository(
         track: TrackEntity,
         playedAtMs: Long = System.currentTimeMillis()
     ) {
-        if (track.id.isBlank()) return
+        if (track.id.isBlank() || ExternalAudioResolver.isTransientExternalTrack(track)) return
         historyDao.recordAndTrim(
             PlaybackHistoryEntity(
                 historyKey = track.id,
@@ -375,6 +376,9 @@ class PureBitRepository(
 
     suspend fun getVaultLink(vaultTrackId: String): VaultTrackLinkEntity? =
         vaultLinkDao.getLinkByVaultId(vaultTrackId)
+
+    suspend fun findVaultLinkByLocalTrackId(localTrackId: String): VaultTrackLinkEntity? =
+        vaultLinkDao.getLinkByLocalTrackId(localTrackId)
 
     suspend fun upsertVaultLink(link: VaultTrackLinkEntity) = vaultLinkDao.upsertLink(link)
 

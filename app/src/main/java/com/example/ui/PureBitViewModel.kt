@@ -22,6 +22,8 @@ import com.example.data.local.AlbumSummary
 import com.example.data.local.ArtistSummary
 import com.example.data.local.DownloadWithTrack
 import com.example.data.local.MediaSourceEntity
+import com.example.data.local.PlaybackHistoryEntity
+import com.example.data.local.PlaybackHistoryItem
 import com.example.data.local.PlaylistWithCount
 import com.example.data.local.SourceType
 import com.example.data.local.TrackEntity
@@ -30,6 +32,7 @@ import com.example.data.prefs.AudioEngineSettings
 import com.example.data.prefs.BufferProfile
 import com.example.data.prefs.LibraryWorkspaceMode
 import com.example.data.vault.StagedVaultBackup
+import com.example.data.vault.VaultHistoryEntryWithTrack
 import com.example.data.vault.VaultPlaylistWithCount
 import com.example.data.vault.VaultReconciliationSummary
 import com.example.data.vault.VaultRepository
@@ -230,6 +233,12 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
     val vaultReconciliationSummary: StateFlow<VaultReconciliationSummary> = vaultReconciliation.summaryFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), VaultReconciliationSummary())
 
+    val historyItems: StateFlow<List<PlaybackHistoryItem>> = repository.playbackHistoryFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val vaultHistoryItems: StateFlow<List<VaultHistoryEntryWithTrack>> = vaultRepository.vaultHistoryFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val playbackState: StateFlow<PlaybackUiState> = playbackController.state
     val signalPathState: StateFlow<SignalPathState> = app.usbDacAudioController.signalPath
 
@@ -378,6 +387,67 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
     fun toggleShuffle() = playbackController.toggleShuffle()
     fun cycleRepeatMode() = playbackController.cycleRepeatMode()
     fun clearPlaybackError() = playbackController.clearError()
+
+    // Dual-Database Playback History actions (Phase 2)
+    fun playFromHistory(
+        historyKey: String,
+        scopedItems: List<PlaybackHistoryItem> = historyItems.value
+    ) {
+        val target = scopedItems.firstOrNull { it.entry.historyKey == historyKey } ?: return
+        val liveByTrackId = allTracks.value.associateBy { it.track.id }
+        val resolvedTarget = target.liveTrack ?: target.entry.trackId?.let { liveByTrackId[it] }
+        if (resolvedTarget == null) {
+            _snackbarEvents.tryEmit(
+                "'${target.entry.title}' is no longer indexed in your active sources — rescan its source to play it"
+            )
+            return
+        }
+        val playableQueue = scopedItems.mapNotNull { item ->
+            item.liveTrack ?: item.entry.trackId?.let { liveByTrackId[it] }
+        }
+        if (playableQueue.isEmpty()) return
+        val startIdx = playableQueue.indexOfFirst { it.track.id == resolvedTarget.track.id }.coerceAtLeast(0)
+        playbackController.playQueue(playableQueue, startIdx)
+    }
+
+    fun playFromVaultHistory(
+        vaultTrackId: String,
+        scopedEntries: List<VaultHistoryEntryWithTrack> = vaultHistoryItems.value
+    ): Boolean {
+        val resolvedByVaultId = resolvedVaultTracks.value.associateBy { it.vaultTrack.vaultId }
+        val targetResolved = resolvedByVaultId[vaultTrackId] ?: return false
+        val contextResolved = scopedEntries.mapNotNull { resolvedByVaultId[it.vaultTrack.vaultId] }
+            .ifEmpty { listOf(targetResolved) }
+        return playVaultTrack(targetResolved, contextResolved)
+    }
+
+    fun removeHistoryItem(entry: PlaybackHistoryEntity) {
+        viewModelScope.launch {
+            repository.deleteHistoryEntry(entry.historyKey)
+            _snackbarEvents.tryEmit("Removed '${entry.title}' from Playback History")
+        }
+    }
+
+    fun clearLibraryHistory() {
+        viewModelScope.launch {
+            repository.clearPlaybackHistory()
+            _snackbarEvents.tryEmit("Cleared Playback History")
+        }
+    }
+
+    fun removeVaultHistoryItem(vaultTrackId: String, title: String) {
+        viewModelScope.launch {
+            vaultRepository.deleteVaultHistoryEntry(vaultTrackId)
+            _snackbarEvents.tryEmit("Removed '$title' from Vault History")
+        }
+    }
+
+    fun clearVaultHistory() {
+        viewModelScope.launch {
+            vaultRepository.clearVaultHistory()
+            _snackbarEvents.tryEmit("Cleared Vault History")
+        }
+    }
 
     // Library actions (Asymmetric favorite guard: 1-tap add, confirmation prompt before removing)
     fun toggleFavorite(track: TrackEntity) {

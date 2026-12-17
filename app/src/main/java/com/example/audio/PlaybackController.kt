@@ -51,7 +51,8 @@ data class PlaybackUiState(
 class PlaybackController(
     private val context: Context,
     private val repository: PureBitRepository,
-    val usbDacAudioController: UsbDacAudioController
+    val usbDacAudioController: UsbDacAudioController,
+    private val onTrackPlaybackStarted: ((TrackWithDownload) -> Unit)? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -70,11 +71,21 @@ class PlaybackController(
     private var queueSnapshot: List<TrackWithDownload> = emptyList()
     private var seekHoldUntilMs: Long = 0L
     private var pendingPlayRequest: PendingPlayRequest? = null
+    private val playbackStartTracker = PlaybackStartTracker()
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _state.update { it.copy(isPlaying = isPlaying) }
-            if (isPlaying) startProgressTicker() else persistCurrentSession()
+            if (isPlaying) {
+                startProgressTicker()
+                val current = _state.value.currentTrack
+                val currentIndex = _state.value.currentIndex
+                if (playbackStartTracker.onIsPlayingChanged(current, currentIndex, isPlaying = true) && current != null) {
+                    onTrackPlaybackStarted?.invoke(current)
+                }
+            } else {
+                persistCurrentSession()
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -94,7 +105,16 @@ class PlaybackController(
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             syncCurrentTrackFromPlayer()
             persistCurrentSession()
-            val t = _state.value.currentTrack?.track
+            val controller = mediaController
+            val currentItem = _state.value.currentTrack
+            val currentIndex = _state.value.currentIndex
+            val isPlaybackActive = controller?.let { it.playWhenReady || it.isPlaying } ?: false
+            if (playbackStartTracker.onMediaItemTransition(currentItem, currentIndex, reason, isPlaybackActive) &&
+                currentItem != null
+            ) {
+                onTrackPlaybackStarted?.invoke(currentItem)
+            }
+            val t = currentItem?.track
             if (t != null) {
                 CrashReportManager.recordBreadcrumb(
                     "PLAYBACK",
@@ -159,8 +179,15 @@ class PlaybackController(
                         syncCurrentTrackFromPlayer()
                         if (controller.mediaItemCount == 0) {
                             restoreLastSavedSession()
-                        } else if (controller.isPlaying) {
-                            startProgressTicker()
+                        } else {
+                            playbackStartTracker.seedActiveTrack(
+                                track = _state.value.currentTrack,
+                                index = _state.value.currentIndex,
+                                isPlaying = controller.isPlaying
+                            )
+                            if (controller.isPlaying) {
+                                startProgressTicker()
+                            }
                         }
                     }
                 }.onFailure {
@@ -343,6 +370,9 @@ class PlaybackController(
         }
         if (persistSession) {
             persistCurrentSession()
+        }
+        if (playbackStartTracker.onQueueApplied(activeTrack, startIndex, autoPlay) && activeTrack != null) {
+            onTrackPlaybackStarted?.invoke(activeTrack)
         }
         startProgressTicker()
     }

@@ -1,6 +1,6 @@
 # PureBit Dual-Database Playback History & `qualityBadge` — Architecture Blueprint
 
-> **Status:** In Progress (1 of 4 Phases Complete)  
+> **Status:** In Progress (2 of 4 Phases Complete)  
 > **Owner:** PureBit Architecture  
 > **Charter:** Governed by root `/AGENTS.md`  
 > **Builds On:** `/docs/VAULT_BLUEPRINT.md`, `/docs/NEON_ARCHIVE_OPENSUBSONIC_BLUEPRINT.md`, `/docs/NEON_ARCHIVE_QOL_BLUEPRINT.md`  
@@ -137,9 +137,9 @@
 - **Verification Gate:** `compile_applet` + targeted `./gradlew :app:testDebugUnitTest --tests "com.example.OpenSubsonic*" --tests "com.example.*History*"` pass cleanly.
 
 ### Phase 2 — Track Details `qualityBadge` UI & Immediate Play-Start Recording Engine
-- [ ] Update `TrackDetailsSheet.kt` Section 3B (**NEON ARCHIVE FORENSICS**) to display a clean `QUALITY BADGE` `SpecMetricTile` and include `forensicsQualityBadge` in `buildTrackDetailsSummary` ("Copy Info") while keeping the hero chip row clean and `Navidrome`/`Gonic` untouched.
-- [ ] Wire `PlaybackController` immediate play-start callback (handling `playQueue`, active track transitions, unpausing cold-start restored sessions, ignoring passive session restore + pause/resume duplicates + `ExternalAudioResolver.isTransientExternalTrack`) and connect `PureBitViewModel` (`historyItems`, `vaultHistoryItems`, `playFromHistory`, `removeHistoryItem`, `clearLibraryHistory`, `removeVaultHistoryItem`, `clearVaultHistory`).
-- [ ] Add unit tests verifying `PlaybackHistoryCoordinator` / trigger rules (immediate record, pause/resume non-duplication, transient-track exclusion, Vault link matching + safe `deliveryMode` tags) and `TrackDetailsSheet` summary output with `qualityBadge`.
+- [x] Update `TrackDetailsSheet.kt` Section 3B (**NEON ARCHIVE FORENSICS**) to display a clean `QUALITY BADGE` `SpecMetricTile` and include `forensicsQualityBadge` in `buildTrackDetailsSummary` ("Copy Info") while keeping the hero chip row clean and `Navidrome`/`Gonic` untouched.
+- [x] Wire `PlaybackController` immediate play-start callback (handling `playQueue`, active track transitions, unpausing cold-start restored sessions, ignoring passive session restore + pause/resume duplicates + `ExternalAudioResolver.isTransientExternalTrack`) and connect `PureBitViewModel` (`historyItems`, `vaultHistoryItems`, `playFromHistory`, `removeHistoryItem`, `clearLibraryHistory`, `removeVaultHistoryItem`, `clearVaultHistory`).
+- [x] Add unit tests verifying `PlaybackHistoryCoordinator` / trigger rules (immediate record, pause/resume non-duplication, transient-track exclusion, Vault link matching + safe `deliveryMode` tags) and `TrackDetailsSheet` summary output with `qualityBadge`.
 - **Verification Gate:** `compile_applet` + targeted unit tests pass cleanly.
 
 ### Phase 3 — Library `History` Tab UI (Quick Actions for Missed Discoveries)
@@ -164,3 +164,4 @@
 | :--- | :--- | :--- | :--- |
 | 2026-12-16 | Blueprint | Draft | Discussed and locked all 5 user requirements: immediate play-start recording (streaming-app feel), Move-to-Top 200-track rolling cap across both `purebit_library.db` (v5) and `purebit_vault.db` (v3, zero paths), dedicated `History` tabs in Library & My Vault, and consolidated `forensics_quality_badge` persistence + Track Details display. |
 | 2026-12-16 | Phase 1 | Complete | Added `forensics_quality_badge` & `playback_history` in `PureBitDatabase` v5 (`MIGRATION_4_5`), `vault_playback_history` (zero path columns) in `PureBitVaultDatabase` v3 (`MIGRATION_2_3`, `SCHEMA_TAG = "purebit_vault_v3"`), repository/mapper wiring, and Room-validated Robolectric migration + 200-cap tests in `PlaybackHistoryPhase1Test`. |
+| 2026-12-16 | Phase 2 | Complete | Added `QUALITY BADGE` tile & clipboard summary output in `TrackDetailsSheet`, built deterministic `PlaybackStartTracker` + `PlaybackHistoryCoordinator` for immediate asynchronous dual-DB play-start logging (deduplicating pause/resume, ignoring cold-start restores & external URIs, resolving manual Vault pins & portable `deliveryMode`), exposed `PureBitViewModel` history flows/actions, and verified via `PlaybackHistoryPhase2Test`. |

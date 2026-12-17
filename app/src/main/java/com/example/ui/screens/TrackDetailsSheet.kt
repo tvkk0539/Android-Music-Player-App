@@ -537,6 +537,17 @@ fun TrackDetailsBottomSheet(
                     track.forensicsMasteringGrade?.trim()?.takeIf { it.isNotEmpty() }?.let { grade ->
                         add(Triple("MASTERING GRADE", grade, ext.hiResGold))
                     }
+                    track.forensicsQualityBadge?.trim()?.takeIf { it.isNotEmpty() }?.let { qualityBadge ->
+                        val badgeAccent = when {
+                            isTranscodeWarningVerdict(qualityBadge) -> MaterialTheme.colorScheme.error
+                            track.isHiRes ||
+                                qualityBadge.contains("hi-res", ignoreCase = true) ||
+                                qualityBadge.contains("lossless", ignoreCase = true) ||
+                                qualityBadge.contains("atmos", ignoreCase = true) -> ext.hiResGold
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                        add(Triple("QUALITY BADGE", qualityBadge, badgeAccent))
+                    }
                     track.forensicsDrScore?.let { dr ->
                         val drAccent = when {
                             dr >= 10.0 -> ext.verifiedEmerald
@@ -934,6 +945,7 @@ internal fun buildTrackDetailsSummary(
     if (track.hasNeonForensics) {
         val parts = buildList {
             track.forensicsMasteringGrade?.trim()?.takeIf { it.isNotEmpty() }?.let { add("Grade $it") }
+            track.forensicsQualityBadge?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
             track.forensicsDrScore?.let { add(formatDrScore(it)) }
             track.forensicsLufs?.let { add(formatLufs(it)) }
             track.forensicsTruePeakDbtp?.let { add("TP ${formatTruePeakDbtp(it)}") }
