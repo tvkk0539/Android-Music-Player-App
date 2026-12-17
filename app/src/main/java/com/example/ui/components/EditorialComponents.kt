@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +66,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.audio.BitPerfectStatus
+import com.example.audio.ReplayGainSource
 import com.example.audio.SignalPathState
 import com.example.data.local.DownloadStatus
 import com.example.data.local.TrackOrigin
@@ -300,6 +302,7 @@ fun TrackListItem(
     onToggleVaultClick: () -> Unit = {},
     onDownloadClick: () -> Unit,
     onAddToPlaylistClick: () -> Unit,
+    onAnalyzeReplayGainClick: (() -> Unit)? = null,
     onDeleteTrackClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -519,6 +522,49 @@ fun TrackListItem(
                             menuExpanded = false
                             onDownloadClick()
                         }
+                    )
+                }
+                if (onAnalyzeReplayGainClick != null) {
+                    HorizontalDivider(color = ext.hairlineBorder)
+                    val rgSource = track.replayGainSourceEnum
+                    val rgSubtitle = buildReplayGainMenuSubtitle(
+                        source = rgSource,
+                        isOfflineReady = item.isOfflineReady
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(
+                                    text = stringResource(
+                                        if (rgSource == ReplayGainSource.NONE) {
+                                            R.string.rg_analyze_track_action
+                                        } else {
+                                            R.string.rg_reanalyze_track_action
+                                        }
+                                    )
+                                )
+                                if (rgSubtitle != null) {
+                                    Text(
+                                        text = rgSubtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.GraphicEq,
+                                contentDescription = null,
+                                tint = if (item.isOfflineReady) ext.hiResGold else ext.mutedText
+                            )
+                        },
+                        enabled = item.isOfflineReady,
+                        onClick = {
+                            menuExpanded = false
+                            onAnalyzeReplayGainClick()
+                        },
+                        modifier = Modifier.testTag("track_menu_analyze_rg_${track.id}")
                     )
                 }
                 DropdownMenuItem(

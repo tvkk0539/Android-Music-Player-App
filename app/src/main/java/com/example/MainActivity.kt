@@ -106,6 +106,7 @@ import com.example.ui.screens.VaultBackupScreen
 import com.example.ui.screens.VaultRestoreCompleteDialog
 import com.example.ui.screens.VaultReviewSheet
 import com.example.ui.screens.VaultTrackManageDialog
+import com.example.ui.components.ReplayGainAnalysisProgressBanner
 import com.example.ui.theme.LocalPureBitColors
 import com.example.ui.theme.PureBitTheme
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -201,6 +202,7 @@ fun PureBitAppShell(
     val pendingFavoriteRemoval by viewModel.pendingFavoriteRemoval.collectAsStateWithLifecycle()
     val googleDriveUi by viewModel.googleDriveUi.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
+    val replayGainAnalysisState by viewModel.replayGainAnalysisState.collectAsStateWithLifecycle()
     val pendingCrashReport by viewModel.pendingCrashReport.collectAsStateWithLifecycle()
     val crashReports by viewModel.crashReports.collectAsStateWithLifecycle()
 
@@ -391,6 +393,10 @@ fun PureBitAppShell(
             bottomBar = {
                 if (!useNavigationRail) {
                     Column(modifier = Modifier.navigationBarsPadding()) {
+                        ReplayGainAnalysisProgressBanner(
+                            state = replayGainAnalysisState,
+                            onCancel = { viewModel.cancelReplayGainAnalysis() }
+                        )
                         if (hasMiniPlayer) {
                             MiniPlayerBar(
                                 playback = playback,
@@ -655,6 +661,13 @@ fun PureBitAppShell(
                         }
                     }
 
+                    if (useNavigationRail) {
+                        ReplayGainAnalysisProgressBanner(
+                            state = replayGainAnalysisState,
+                            onCancel = { viewModel.cancelReplayGainAnalysis() },
+                            modifier = if (!hasMiniPlayer) Modifier.navigationBarsPadding() else Modifier
+                        )
+                    }
                     if (useNavigationRail && hasMiniPlayer) {
                         MiniPlayerBar(
                             playback = playback,
@@ -695,6 +708,17 @@ fun PureBitAppShell(
                 isInVault = isInVault,
                 isActiveFavorite = isActiveFavorite,
                 activeTrackSource = activeTrackSource,
+                matchedVaultTrack = matchedVaultTrack,
+                replayGainAnalysisState = replayGainAnalysisState,
+                onAnalyzeTrackReplayGain = {
+                    playback.currentTrack?.let { viewModel.analyzeTrackReplayGain(it) }
+                },
+                onAnalyzeAlbumReplayGain = {
+                    activeTrackEntity?.album?.takeIf { it.isNotBlank() }?.let { albumName ->
+                        viewModel.analyzeAlbumReplayGain(albumName)
+                    }
+                },
+                onCancelReplayGainAnalysis = { viewModel.cancelReplayGainAnalysis() },
                 onCollapse = { showNowPlaying = false },
                 onTogglePlayPause = { viewModel.togglePlayPause() },
                 onSkipNext = { viewModel.skipNext() },

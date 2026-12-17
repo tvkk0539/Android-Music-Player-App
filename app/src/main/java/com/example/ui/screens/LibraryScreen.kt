@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Album
@@ -38,10 +41,13 @@ import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -67,6 +73,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.audio.PlaybackUiState
 import com.example.audio.SignalPathState
+import com.example.audio.r128.ReplayGainAlbumPassMode
 import com.example.data.local.AlbumSummary
 import com.example.data.local.ArtistSummary
 import com.example.data.local.MediaSourceEntity
@@ -569,6 +577,7 @@ fun LibraryScreen(
                                     onToggleVaultClick = { viewModel.toggleTrackInVault(item.track) },
                                     onDownloadClick = { viewModel.enqueueDownload(item.track) },
                                     onAddToPlaylistClick = { trackForPlaylistPicker = item.track },
+                                    onAnalyzeReplayGainClick = { viewModel.analyzeTrackReplayGain(item) },
                                     onDeleteTrackClick = { viewModel.deleteTrack(item.track) }
                                 )
                                 HorizontalDivider(
@@ -623,13 +632,99 @@ fun LibraryScreen(
                                     modifier = Modifier.testTag("album_card_${album.album}")
                                 ) {
                                     Column(modifier = Modifier.padding(10.dp)) {
-                                        AlbumArtwork(
-                                            artworkPath = album.artworkPath,
+                                        var albumMenuExpanded by remember { mutableStateOf(false) }
+                                        Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .aspectRatio(1f),
-                                            cornerRadius = 6.dp
-                                        )
+                                                .aspectRatio(1f)
+                                        ) {
+                                            AlbumArtwork(
+                                                artworkPath = album.artworkPath,
+                                                modifier = Modifier.fillMaxSize(),
+                                                cornerRadius = 6.dp
+                                            )
+                                            Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                                                IconButton(
+                                                    onClick = { albumMenuExpanded = true },
+                                                    modifier = Modifier.testTag("album_card_more_${album.album}")
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(28.dp)
+                                                            .background(
+                                                                color = Color.Black.copy(alpha = 0.56f),
+                                                                shape = CircleShape
+                                                            ),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.MoreVert,
+                                                            contentDescription = stringResource(R.string.cd_album_more_options),
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                }
+                                                DropdownMenu(
+                                                    expanded = albumMenuExpanded,
+                                                    onDismissRequest = { albumMenuExpanded = false },
+                                                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Column {
+                                                                Text(stringResource(R.string.rg_analyze_album_action))
+                                                                Text(
+                                                                    text = "Prioritizes untagged offline tracks",
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                        },
+                                                        leadingIcon = {
+                                                            Icon(
+                                                                imageVector = Icons.Outlined.GraphicEq,
+                                                                contentDescription = null,
+                                                                tint = ext.hiResGold
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            albumMenuExpanded = false
+                                                            viewModel.analyzeAlbumReplayGain(
+                                                                albumName = album.album,
+                                                                mode = ReplayGainAlbumPassMode.MISSING_FIRST_PRIORITIZED
+                                                            )
+                                                        }
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Column {
+                                                                Text(stringResource(R.string.rg_recalculate_album_action))
+                                                                Text(
+                                                                    text = "Re-analyzes all offline tracks",
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                        },
+                                                        leadingIcon = {
+                                                            Icon(
+                                                                imageVector = Icons.Outlined.GraphicEq,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            albumMenuExpanded = false
+                                                            viewModel.analyzeAlbumReplayGain(
+                                                                albumName = album.album,
+                                                                mode = ReplayGainAlbumPassMode.FULL_ALBUM_RECALCULATE
+                                                            )
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
                                         Spacer(modifier = Modifier.height(10.dp))
                                         Text(
                                             text = parsedEdition.baseTitle,
@@ -1007,17 +1102,28 @@ fun LibraryScreen(
     if (detailsTarget != null) {
         val playbackSnapshot by viewModel.playbackState.collectAsState()
         val lyricsSnapshot by viewModel.lyricsState.collectAsState()
+        val replayGainSnapshot by viewModel.replayGainAnalysisState.collectAsState()
         val isTargetCurrent = detailsTarget.track.id == currentTrackId
         val detailsSource = remember(detailsTarget.track.sourceId, sources) {
             sources.firstOrNull { it.id == detailsTarget.track.sourceId }
+        }
+        val matchedVaultTrack = remember(detailsTarget.track.id, resolvedVaultTracks) {
+            viewModel.findVaultTrackFor(detailsTarget.track, resolvedVaultTracks)
         }
         TrackDetailsBottomSheet(
             current = detailsTarget,
             playback = if (isTargetCurrent) playbackSnapshot else PlaybackUiState(),
             signalPath = signalPath,
             lyricsState = if (isTargetCurrent) lyricsSnapshot else LyricsUiState(),
-            isInVault = viewModel.isTrackInVault(detailsTarget.track, vaultSignatures),
+            isInVault = matchedVaultTrack != null || viewModel.isTrackInVault(detailsTarget.track, vaultSignatures),
             source = detailsSource,
+            matchedVaultTrack = matchedVaultTrack,
+            isAnalyzingReplayGain = replayGainSnapshot.isRunning,
+            onAnalyzeReplayGain = if (detailsTarget.isOfflineReady) {
+                { viewModel.analyzeTrackReplayGain(detailsTarget) }
+            } else {
+                null
+            },
             onInspectSignalPath = {
                 trackForDetailsSheet = null
                 onOpenSignalPath()
@@ -1126,6 +1232,93 @@ private fun DrilldownView(
                         tint = ext.hiResGold
                     )
                 }
+                if (drilldown is LibraryDrilldown.Album) {
+                    var albumMenuExpanded by remember { mutableStateOf(false) }
+                    val offlineCount = remember(tracks) { tracks.count { it.isOfflineReady } }
+                    val missingOfflineCount = remember(tracks) {
+                        tracks.count { it.isOfflineReady && !it.track.hasReplayGain }
+                    }
+                    Box {
+                        IconButton(
+                            onClick = { albumMenuExpanded = true },
+                            modifier = Modifier.testTag("library_album_more_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = stringResource(R.string.cd_album_more_options),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = albumMenuExpanded,
+                            onDismissRequest = { albumMenuExpanded = false },
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(stringResource(R.string.rg_analyze_album_action))
+                                        Text(
+                                            text = if (offlineCount == 0) {
+                                                stringResource(R.string.rg_download_offline_hint)
+                                            } else {
+                                                "$missingOfflineCount missing · missing prioritized"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.GraphicEq,
+                                        contentDescription = null,
+                                        tint = if (offlineCount > 0) ext.hiResGold else ext.mutedText
+                                    )
+                                },
+                                enabled = offlineCount > 0,
+                                onClick = {
+                                    albumMenuExpanded = false
+                                    viewModel.analyzeAlbumReplayGain(
+                                        albumName = drilldown.summary.album,
+                                        albumTracks = tracks,
+                                        mode = ReplayGainAlbumPassMode.MISSING_FIRST_PRIORITIZED
+                                    )
+                                },
+                                modifier = Modifier.testTag("album_menu_analyze_rg")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(stringResource(R.string.rg_recalculate_album_action))
+                                        Text(
+                                            text = "$offlineCount of ${tracks.size} tracks offline",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.GraphicEq,
+                                        contentDescription = null,
+                                        tint = if (offlineCount > 0) MaterialTheme.colorScheme.primary else ext.mutedText
+                                    )
+                                },
+                                enabled = offlineCount > 0,
+                                onClick = {
+                                    albumMenuExpanded = false
+                                    viewModel.analyzeAlbumReplayGain(
+                                        albumName = drilldown.summary.album,
+                                        albumTracks = tracks,
+                                        mode = ReplayGainAlbumPassMode.FULL_ALBUM_RECALCULATE
+                                    )
+                                },
+                                modifier = Modifier.testTag("album_menu_recalc_rg")
+                            )
+                        }
+                    }
+                }
                 Button(
                     onClick = { viewModel.playQueue(tracks, 0) },
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
@@ -1152,6 +1345,7 @@ private fun DrilldownView(
                     onToggleVaultClick = { viewModel.toggleTrackInVault(item.track) },
                     onDownloadClick = { viewModel.enqueueDownload(item.track) },
                     onAddToPlaylistClick = { onAddToPlaylist(item.track) },
+                    onAnalyzeReplayGainClick = { viewModel.analyzeTrackReplayGain(item) },
                     onDeleteTrackClick = {
                         if (drilldown is LibraryDrilldown.Playlist) {
                             viewModel.removeTrackFromPlaylist(drilldown.item.playlist.id, item.track.id)

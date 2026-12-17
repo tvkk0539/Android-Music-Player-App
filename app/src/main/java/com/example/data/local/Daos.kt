@@ -46,6 +46,10 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE id IN (:trackIds)")
     suspend fun getTracksWithDownloadsByIds(trackIds: List<String>): List<TrackWithDownload>
 
+    @Transaction
+    @Query("SELECT * FROM tracks WHERE album = :albumName ORDER BY disc_number ASC, track_number ASC, title ASC")
+    suspend fun getTracksWithDownloadsByAlbum(albumName: String): List<TrackWithDownload>
+
     @Query("SELECT * FROM tracks WHERE source_id = :sourceId")
     suspend fun getTracksBySource(sourceId: String): List<TrackEntity>
 
@@ -82,13 +86,51 @@ interface TrackDao {
         isHiRes: Boolean
     )
 
-    @Query("UPDATE tracks SET rg_track_gain = COALESCE(:trackGainDb, rg_track_gain), rg_track_peak = COALESCE(:trackPeak, rg_track_peak), rg_album_gain = COALESCE(:albumGainDb, rg_album_gain), rg_album_peak = COALESCE(:albumPeak, rg_album_peak) WHERE id = :trackId")
+    @Query(
+        """
+        UPDATE tracks
+        SET rg_track_gain = COALESCE(:trackGainDb, rg_track_gain),
+            rg_track_peak = COALESCE(:trackPeak, rg_track_peak),
+            rg_album_gain = COALESCE(:albumGainDb, rg_album_gain),
+            rg_album_peak = COALESCE(:albumPeak, rg_album_peak),
+            rg_source = CASE
+                WHEN rg_source = 'NONE' THEN :source
+                ELSE rg_source
+            END,
+            rg_analyzed_at = COALESCE(:analyzedAtMs, rg_analyzed_at)
+        WHERE id = :trackId
+        """
+    )
     suspend fun updateReplayGainTags(
         trackId: String,
         trackGainDb: Double?,
         trackPeak: Double?,
         albumGainDb: Double?,
-        albumPeak: Double?
+        albumPeak: Double?,
+        source: String = "EMBEDDED_TAG",
+        analyzedAtMs: Long? = null
+    )
+
+    @Query(
+        """
+        UPDATE tracks
+        SET rg_track_gain = :trackGainDb,
+            rg_track_peak = :trackPeak,
+            rg_album_gain = :albumGainDb,
+            rg_album_peak = :albumPeak,
+            rg_source = :source,
+            rg_analyzed_at = :analyzedAtMs
+        WHERE id = :trackId
+        """
+    )
+    suspend fun replaceReplayGainTags(
+        trackId: String,
+        trackGainDb: Double?,
+        trackPeak: Double?,
+        albumGainDb: Double?,
+        albumPeak: Double?,
+        source: String,
+        analyzedAtMs: Long?
     )
 
     @Query("DELETE FROM tracks WHERE source_id = :sourceId AND id NOT IN (:keepIds)")

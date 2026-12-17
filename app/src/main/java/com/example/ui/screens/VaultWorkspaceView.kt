@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -75,11 +76,15 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.audio.PlaybackUiState
+import com.example.audio.ReplayGainSource
 import com.example.audio.SignalPathState
+import com.example.audio.r128.ReplayGainAlbumPassMode
 import com.example.data.local.MediaSourceEntity
 import com.example.data.local.TrackWithDownload
 import com.example.data.local.VaultMatchStatus
@@ -94,6 +99,7 @@ import com.example.ui.LyricsUiState
 import com.example.ui.PureBitViewModel
 import com.example.ui.components.AlbumArtwork
 import com.example.ui.components.AudioSpecBadge
+import com.example.ui.components.buildReplayGainMenuSubtitle
 import com.example.ui.components.formatDuration
 import com.example.ui.theme.LocalPureBitColors
 import com.example.ui.theme.MonoSpecStyle
@@ -344,6 +350,7 @@ fun VaultWorkspaceView(
                                     onAddToVaultPlaylist = { trackForPlaylistPicker = item.vaultTrack },
                                     onLinkManually = { trackForManualLinker = item.vaultTrack },
                                     onOpenReview = onOpenVaultReview,
+                                    onAnalyzeReplayGainClick = { viewModel.analyzeVaultTrackReplayGain(item) },
                                     onRemoveFromVault = { viewModel.requestSafeRemoveVaultTrack(item.vaultTrack) }
                                 )
                                 HorizontalDivider(
@@ -371,7 +378,19 @@ fun VaultWorkspaceView(
                         items(vaultAlbums, key = { "${it.album}_${it.artist}" }) { album ->
                             VaultAlbumCard(
                                 album = album,
-                                onClick = { drilldown = VaultDrilldown.Album(album) }
+                                onClick = { drilldown = VaultDrilldown.Album(album) },
+                                onAnalyzeAlbum = {
+                                    viewModel.analyzeVaultAlbumReplayGain(
+                                        album = album,
+                                        mode = ReplayGainAlbumPassMode.MISSING_FIRST_PRIORITIZED
+                                    )
+                                },
+                                onRecalculateAlbum = {
+                                    viewModel.analyzeVaultAlbumReplayGain(
+                                        album = album,
+                                        mode = ReplayGainAlbumPassMode.FULL_ALBUM_RECALCULATE
+                                    )
+                                }
                             )
                         }
                     }
@@ -701,6 +720,7 @@ fun VaultWorkspaceView(
         if (matchedTrack != null) {
             val playbackSnapshot by viewModel.playbackState.collectAsState()
             val lyricsSnapshot by viewModel.lyricsState.collectAsState()
+            val replayGainSnapshot by viewModel.replayGainAnalysisState.collectAsState()
             val isTargetCurrent = matchedTrack.track.id == currentTrackId
             val detailsSource = remember(matchedTrack.track.sourceId, sources) {
                 sources.firstOrNull { it.id == matchedTrack.track.sourceId }
@@ -712,6 +732,13 @@ fun VaultWorkspaceView(
                 lyricsState = if (isTargetCurrent) lyricsSnapshot else LyricsUiState(),
                 isInVault = true,
                 source = detailsSource,
+                matchedVaultTrack = infoTarget.vaultTrack,
+                isAnalyzingReplayGain = replayGainSnapshot.isRunning,
+                onAnalyzeReplayGain = if (matchedTrack.isOfflineReady) {
+                    { viewModel.analyzeTrackReplayGain(matchedTrack) }
+                } else {
+                    null
+                },
                 onInspectSignalPath = {
                     trackForVaultInfo = null
                     onOpenSignalPath()
@@ -729,7 +756,7 @@ fun VaultWorkspaceView(
 }
 
 @Composable
-private fun VaultTrackListItem(
+internal fun VaultTrackListItem(
     item: VaultResolvedTrack,
     isCurrentlyPlaying: Boolean,
     onRowClick: () -> Unit,
@@ -737,6 +764,7 @@ private fun VaultTrackListItem(
     onAddToVaultPlaylist: () -> Unit,
     onLinkManually: () -> Unit,
     onOpenReview: () -> Unit,
+    onAnalyzeReplayGainClick: () -> Unit = {},
     onRemoveFromVault: () -> Unit,
     onRemoveFromPlaylist: (() -> Unit)? = null
 ) {
@@ -957,6 +985,50 @@ private fun VaultTrackListItem(
                         }
                     )
                 }
+                HorizontalDivider(color = ext.hairlineBorder)
+                val isOfflineMatched = item.isPlayable && item.matchedTrack?.isOfflineReady == true
+                val vaultRgSource = liveTrack?.replayGainSourceEnum?.takeIf { it != ReplayGainSource.NONE }
+                    ?: vt.replayGainSourceEnum
+                val vaultRgSubtitle = buildReplayGainMenuSubtitle(
+                    source = vaultRgSource,
+                    isOfflineReady = item.matchedTrack?.isOfflineReady == true,
+                    isPlayable = item.isPlayable
+                )
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(
+                                text = stringResource(
+                                    if (vaultRgSource == ReplayGainSource.NONE) {
+                                        R.string.rg_analyze_vault_track_action
+                                    } else {
+                                        R.string.rg_reanalyze_vault_track_action
+                                    }
+                                )
+                            )
+                            if (vaultRgSubtitle != null) {
+                                Text(
+                                    text = vaultRgSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.GraphicEq,
+                            contentDescription = null,
+                            tint = if (isOfflineMatched) ext.hiResGold else ext.mutedText
+                        )
+                    },
+                    enabled = isOfflineMatched,
+                    onClick = {
+                        menuExpanded = false
+                        onAnalyzeReplayGainClick()
+                    },
+                    modifier = Modifier.testTag("vault_track_menu_analyze_rg_${vt.vaultId}")
+                )
                 DropdownMenuItem(
                     text = { Text("Remove from My Vault", color = MaterialTheme.colorScheme.error) },
                     onClick = {
@@ -972,10 +1044,16 @@ private fun VaultTrackListItem(
 @Composable
 private fun VaultAlbumCard(
     album: VaultResolvedAlbum,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onAnalyzeAlbum: () -> Unit = {},
+    onRecalculateAlbum: () -> Unit = {}
 ) {
     val ext = LocalPureBitColors.current
     val allMissing = album.playableCount == 0
+    val hasOfflineTracks = remember(album.tracks) {
+        album.tracks.any { it.isPlayable && it.matchedTrack?.isOfflineReady == true }
+    }
+    var albumMenuExpanded by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -994,6 +1072,84 @@ private fun VaultAlbumCard(
                 modifier = Modifier.fillMaxSize(),
                 cornerRadius = 10.dp
             )
+            Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                IconButton(
+                    onClick = { albumMenuExpanded = true },
+                    modifier = Modifier.testTag("vault_album_card_more_${album.album}")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .background(Color.Black.copy(alpha = 0.56f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = stringResource(R.string.cd_album_more_options),
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                DropdownMenu(
+                    expanded = albumMenuExpanded,
+                    onDismissRequest = { albumMenuExpanded = false },
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(stringResource(R.string.rg_analyze_vault_album_action))
+                                Text(
+                                    text = if (hasOfflineTracks) {
+                                        "Prioritizes untagged offline tracks"
+                                    } else {
+                                        stringResource(R.string.rg_link_offline_hint)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.GraphicEq,
+                                contentDescription = null,
+                                tint = if (hasOfflineTracks) ext.hiResGold else ext.mutedText
+                            )
+                        },
+                        enabled = hasOfflineTracks,
+                        onClick = {
+                            albumMenuExpanded = false
+                            onAnalyzeAlbum()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(stringResource(R.string.rg_recalculate_vault_album_action))
+                                Text(
+                                    text = "Re-analyzes all offline tracks",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.GraphicEq,
+                                contentDescription = null,
+                                tint = if (hasOfflineTracks) MaterialTheme.colorScheme.primary else ext.mutedText
+                            )
+                        },
+                        enabled = hasOfflineTracks,
+                        onClick = {
+                            albumMenuExpanded = false
+                            onRecalculateAlbum()
+                        }
+                    )
+                }
+            }
             if (allMissing) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.88f),
@@ -1124,6 +1280,98 @@ private fun VaultDrilldownView(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            if (drilldown is VaultDrilldown.Album && tracks.isNotEmpty()) {
+                var albumMenuExpanded by remember { mutableStateOf(false) }
+                val offlineCount = remember(tracks) {
+                    tracks.count { it.isPlayable && it.matchedTrack?.isOfflineReady == true }
+                }
+                val missingOfflineCount = remember(tracks) {
+                    tracks.count {
+                        it.isPlayable &&
+                            it.matchedTrack?.isOfflineReady == true &&
+                            !it.vaultTrack.hasReplayGain &&
+                            it.matchedTrack.track.hasReplayGain != true
+                    }
+                }
+                Box {
+                    IconButton(
+                        onClick = { albumMenuExpanded = true },
+                        modifier = Modifier.testTag("vault_album_more_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = stringResource(R.string.cd_album_more_options),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = albumMenuExpanded,
+                        onDismissRequest = { albumMenuExpanded = false },
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(stringResource(R.string.rg_analyze_vault_album_action))
+                                    Text(
+                                        text = if (offlineCount == 0) {
+                                            stringResource(R.string.rg_link_offline_hint)
+                                        } else {
+                                            "$missingOfflineCount missing · saves to Vault & Library"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.GraphicEq,
+                                    contentDescription = null,
+                                    tint = if (offlineCount > 0) ext.hiResGold else ext.mutedText
+                                )
+                            },
+                            enabled = offlineCount > 0,
+                            onClick = {
+                                albumMenuExpanded = false
+                                viewModel.analyzeVaultAlbumReplayGain(
+                                    album = drilldown.summary,
+                                    mode = ReplayGainAlbumPassMode.MISSING_FIRST_PRIORITIZED
+                                )
+                            },
+                            modifier = Modifier.testTag("vault_album_menu_analyze_rg")
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(stringResource(R.string.rg_recalculate_vault_album_action))
+                                    Text(
+                                        text = "$offlineCount of ${tracks.size} tracks offline",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.GraphicEq,
+                                    contentDescription = null,
+                                    tint = if (offlineCount > 0) MaterialTheme.colorScheme.primary else ext.mutedText
+                                )
+                            },
+                            enabled = offlineCount > 0,
+                            onClick = {
+                                albumMenuExpanded = false
+                                viewModel.analyzeVaultAlbumReplayGain(
+                                    album = drilldown.summary,
+                                    mode = ReplayGainAlbumPassMode.FULL_ALBUM_RECALCULATE
+                                )
+                            },
+                            modifier = Modifier.testTag("vault_album_menu_recalc_rg")
+                        )
+                    }
+                }
+            }
         }
 
         LazyColumn(
@@ -1201,6 +1449,7 @@ private fun VaultDrilldownView(
                     onAddToVaultPlaylist = { onAddToVaultPlaylist(item.vaultTrack) },
                     onLinkManually = { onOpenManualLinker(item.vaultTrack) },
                     onOpenReview = onOpenVaultReview,
+                    onAnalyzeReplayGainClick = { viewModel.analyzeVaultTrackReplayGain(item) },
                     onRemoveFromVault = { viewModel.requestSafeRemoveVaultTrack(item.vaultTrack) },
                     onRemoveFromPlaylist = if (drilldown is VaultDrilldown.Playlist) {
                         { viewModel.removeVaultTrackFromPlaylist(drilldown.item.playlist.id, item.vaultTrack.vaultId) }

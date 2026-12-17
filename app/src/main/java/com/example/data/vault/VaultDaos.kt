@@ -81,6 +81,28 @@ interface VaultTrackDao {
     @Query("UPDATE vault_tracks SET is_favorite = :favorite, updated_at = :updatedAt WHERE vault_id = :vaultId")
     suspend fun setFavorite(vaultId: String, favorite: Boolean, updatedAt: Long = System.currentTimeMillis())
 
+    @Query(
+        """
+        UPDATE vault_tracks
+        SET rg_track_gain = :trackGainDb,
+            rg_track_peak = :trackPeak,
+            rg_album_gain = :albumGainDb,
+            rg_album_peak = :albumPeak,
+            rg_source = :source,
+            updated_at = :updatedAt
+        WHERE vault_id = :vaultId
+        """
+    )
+    suspend fun updateReplayGain(
+        vaultId: String,
+        trackGainDb: Double?,
+        trackPeak: Double?,
+        albumGainDb: Double?,
+        albumPeak: Double?,
+        source: String,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
     @Query("DELETE FROM vault_tracks WHERE vault_id = :vaultId")
     suspend fun deleteById(vaultId: String)
 

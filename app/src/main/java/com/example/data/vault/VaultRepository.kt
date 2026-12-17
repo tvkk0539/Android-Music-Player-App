@@ -3,6 +3,7 @@ package com.example.data.vault
 import android.content.Context
 import androidx.sqlite.db.SimpleSQLiteQuery
 import com.example.BuildConfig
+import com.example.audio.ReplayGainSource
 import com.example.data.local.TrackEntity
 import com.example.diagnostics.CrashReportManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -175,6 +176,88 @@ class VaultRepository(context: Context) {
                 kotlin.math.abs(candidate.durationMs - source.durationMs) <= 4_000L
         } ?: matches.first()
         best.vaultId
+    }
+
+    /**
+     * Mirrors ReplayGain values and provenance from a local/downloaded [TrackEntity] into the
+     * matching curated [VaultTrackEntity] in `purebit_vault.db` (zero file paths).
+     *
+     * @return `true` if a matching curated track existed in Vault and was updated.
+     */
+    suspend fun mirrorReplayGainToVault(
+        source: TrackEntity,
+        explicitVaultId: String? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean = vaultMutex.withLock {
+        val dao = db().vaultTrackDao()
+        val target = explicitVaultId?.let { dao.getById(it) } ?: run {
+            val signature = TrackMetadataNormalizer.computeSignatureHash(source.title, source.artist, source.album)
+            val matches = dao.findBySignatureHash(signature)
+            matches.firstOrNull { candidate ->
+                candidate.durationMs == 0L || source.durationMs == 0L ||
+                    kotlin.math.abs(candidate.durationMs - source.durationMs) <= 4_000L
+            } ?: matches.firstOrNull()
+        } ?: return@withLock false
+
+        val resolvedSource = ReplayGainSource.inferForTrack(source)
+        dao.updateReplayGain(
+            vaultId = target.vaultId,
+            trackGainDb = source.replayGainTrackGainDb,
+            trackPeak = source.replayGainTrackPeak,
+            albumGainDb = source.replayGainAlbumGainDb,
+            albumPeak = source.replayGainAlbumPeak,
+            source = resolvedSource.dbValue,
+            updatedAt = nowMs
+        )
+        touchLastModifiedLocked()
+        CrashReportManager.recordBreadcrumb(
+            "VAULT_RG",
+            "Mirrored ReplayGain (${resolvedSource.dbValue}) to vaultId=${target.vaultId}"
+        )
+        true
+    }
+
+    /**
+     * Atomically mirrors ReplayGain values and provenance for a batch of curated tracks under a
+     * single [vaultMutex] acquisition, returning how many Vault rows were updated.
+     */
+    suspend fun mirrorTracksReplayGainToVault(
+        items: List<Pair<TrackEntity, String?>>,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int = vaultMutex.withLock {
+        if (items.isEmpty()) return@withLock 0
+        val dao = db().vaultTrackDao()
+        var mirroredCount = 0
+        for ((source, explicitVaultId) in items) {
+            val target = explicitVaultId?.let { dao.getById(it) } ?: run {
+                val signature = TrackMetadataNormalizer.computeSignatureHash(source.title, source.artist, source.album)
+                val matches = dao.findBySignatureHash(signature)
+                matches.firstOrNull { candidate ->
+                    candidate.durationMs == 0L || source.durationMs == 0L ||
+                        kotlin.math.abs(candidate.durationMs - source.durationMs) <= 4_000L
+                } ?: matches.firstOrNull()
+            } ?: continue
+
+            val resolvedSource = ReplayGainSource.inferForTrack(source)
+            dao.updateReplayGain(
+                vaultId = target.vaultId,
+                trackGainDb = source.replayGainTrackGainDb,
+                trackPeak = source.replayGainTrackPeak,
+                albumGainDb = source.replayGainAlbumGainDb,
+                albumPeak = source.replayGainAlbumPeak,
+                source = resolvedSource.dbValue,
+                updatedAt = nowMs
+            )
+            mirroredCount++
+        }
+        if (mirroredCount > 0) {
+            touchLastModifiedLocked()
+            CrashReportManager.recordBreadcrumb(
+                "VAULT_RG",
+                "Batch-mirrored ReplayGain to $mirroredCount curated Vault track(s)"
+            )
+        }
+        mirroredCount
     }
 
     /**
@@ -360,8 +443,18 @@ class VaultRepository(context: Context) {
         }
 
         val now = System.currentTimeMillis()
+        val sourceRgOrigin = ReplayGainSource.inferForTrack(source)
         if (existing != null) {
-            // Enrich any missing technical specs without losing curated timestamp or favorite state
+            // Enrich any missing technical specs or ReplayGain without losing curated timestamp or favorite state
+            val shouldCopyReplayGain = when {
+                !existing.hasReplayGain && source.hasReplayGain -> true
+                sourceRgOrigin == ReplayGainSource.PUREBIT_R128_ENGINE && !existing.isAnalyzedByR128 -> true
+                sourceRgOrigin == ReplayGainSource.PUREBIT_R128_ENGINE && existing.isAnalyzedByR128 -> {
+                    (source.replayGainAlbumGainDb != null && existing.replayGainAlbumGainDb == null) ||
+                        (source.replayGainTrackGainDb != null && existing.replayGainTrackGainDb == null)
+                }
+                else -> false
+            }
             val enriched = existing.copy(
                 albumArtist = existing.albumArtist.ifBlank { source.albumArtist.trim() },
                 composer = existing.composer.ifBlank { source.composer.trim() },
@@ -379,6 +472,31 @@ class VaultRepository(context: Context) {
                 isLossless = existing.isLossless || source.isLossless,
                 isHiRes = existing.isHiRes || source.isHiRes,
                 isFavorite = existing.isFavorite || source.isFavorite,
+                replayGainTrackGainDb = if (shouldCopyReplayGain) {
+                    source.replayGainTrackGainDb ?: existing.replayGainTrackGainDb
+                } else {
+                    existing.replayGainTrackGainDb
+                },
+                replayGainTrackPeak = if (shouldCopyReplayGain) {
+                    source.replayGainTrackPeak ?: existing.replayGainTrackPeak
+                } else {
+                    existing.replayGainTrackPeak
+                },
+                replayGainAlbumGainDb = if (shouldCopyReplayGain) {
+                    source.replayGainAlbumGainDb ?: existing.replayGainAlbumGainDb
+                } else {
+                    existing.replayGainAlbumGainDb
+                },
+                replayGainAlbumPeak = if (shouldCopyReplayGain) {
+                    source.replayGainAlbumPeak ?: existing.replayGainAlbumPeak
+                } else {
+                    existing.replayGainAlbumPeak
+                },
+                replayGainSource = if (shouldCopyReplayGain && sourceRgOrigin != ReplayGainSource.NONE) {
+                    sourceRgOrigin.dbValue
+                } else {
+                    existing.replayGainSource
+                },
                 updatedAt = now
             )
             dao.upsert(enriched)
@@ -417,7 +535,12 @@ class VaultRepository(context: Context) {
             normAlbum = normAlbum,
             signatureHash = signatureHash,
             curatedAt = now,
-            updatedAt = now
+            updatedAt = now,
+            replayGainTrackGainDb = source.replayGainTrackGainDb,
+            replayGainTrackPeak = source.replayGainTrackPeak,
+            replayGainAlbumGainDb = source.replayGainAlbumGainDb,
+            replayGainAlbumPeak = source.replayGainAlbumPeak,
+            replayGainSource = sourceRgOrigin.dbValue
         )
         dao.upsert(entity)
         return portableId to true

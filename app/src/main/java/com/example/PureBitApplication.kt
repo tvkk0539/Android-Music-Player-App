@@ -10,6 +10,7 @@ import com.example.audio.PlaybackHistoryCoordinator
 import com.example.audio.ReplayGainAudioProcessor
 import com.example.audio.ReplayGainResolver
 import com.example.audio.UsbDacAudioController
+import com.example.audio.r128.ReplayGainAnalysisCoordinator
 import com.example.cloud.GoogleDriveAuthManager
 import com.example.cloud.GoogleDriveVaultClient
 import com.example.data.local.PureBitDatabase
@@ -17,7 +18,9 @@ import com.example.data.prefs.PureBitPreferences
 import com.example.data.repo.PureBitRepository
 import com.example.data.vault.VaultBackupManager
 import com.example.data.vault.VaultReconciliationEngine
+import com.example.data.vault.TrackMetadataNormalizer
 import com.example.data.vault.VaultRepository
+import com.example.data.vault.VaultTrackEntity
 import com.example.diagnostics.CrashReportManager
 import com.example.download.DownloadManagerController
 import com.example.lyrics.OfflineLyricsRepository
@@ -86,6 +89,8 @@ class PureBitApplication : Application(), ImageLoaderFactory {
         private set
     lateinit var openSubsonicSyncEngine: OpenSubsonicSyncEngine
         private set
+    lateinit var replayGainAnalysisCoordinator: ReplayGainAnalysisCoordinator
+        private set
 
     override fun onCreate() {
         // Install global crash catcher first so even early startup crashes are captured
@@ -96,7 +101,17 @@ class PureBitApplication : Application(), ImageLoaderFactory {
         preferences = PureBitPreferences(this)
         repository = PureBitRepository(database, preferences)
         vaultRepository = VaultRepository(this)
-        vaultReconciliationEngine = VaultReconciliationEngine(vaultRepository, repository)
+        vaultReconciliationEngine = VaultReconciliationEngine(
+            vaultRepository = vaultRepository,
+            libraryRepository = repository,
+            onLibraryTracksHydrated = { hydratedTracks ->
+                appScope.launch(Dispatchers.Main.immediate) {
+                    if (::playbackController.isInitialized) {
+                        playbackController.refreshCurrentTrackMetadata(hydratedTracks)
+                    }
+                }
+            }
+        )
         vaultBackupManager = VaultBackupManager(this, vaultRepository, vaultReconciliationEngine)
 
         // Preload WebDAV auth header cache and verify Vault bridge links asynchronously
@@ -138,24 +153,59 @@ class PureBitApplication : Application(), ImageLoaderFactory {
         )
 
         // Reactively drive ReplayGainAudioProcessor & Signal Path telemetry from track, queue,
-        // preferences, and live Bit-Perfect USB DAC lock status.
+        // Vault fallback metadata, preferences, and live Bit-Perfect USB DAC lock status.
+        val vaultReplayGainIndexFlow = combine(
+            vaultRepository.allVaultTracksFlow,
+            repository.vaultLinksFlow
+        ) { vaultTracks, links ->
+            val byVaultId = vaultTracks.associateBy { it.vaultId }
+            val byLocalId = HashMap<String, VaultTrackEntity>(links.size)
+            for (link in links) {
+                val localId = link.localTrackId ?: continue
+                val vt = byVaultId[link.vaultTrackId] ?: continue
+                if (vt.hasReplayGain) byLocalId[localId] = vt
+            }
+            val bySignature = vaultTracks
+                .filter { it.hasReplayGain }
+                .groupBy { it.signatureHash }
+            byLocalId to bySignature
+        }
+
         appScope.launch {
             combine(
                 repository.settingsFlow,
                 playbackController.state,
                 usbDacAudioController.signalPath
                     .map { it.bitPerfectStatus }
-                    .distinctUntilChanged()
-            ) { settings, playback, bitPerfectStatus ->
+                    .distinctUntilChanged(),
+                vaultReplayGainIndexFlow
+            ) { settings, playback, bitPerfectStatus, (byLocalId, bySignature) ->
+                val activeTrack = playback.currentTrack?.track
+                val vaultFallback = if (activeTrack != null && !activeTrack.hasReplayGain) {
+                    byLocalId[activeTrack.id] ?: run {
+                        val sig = TrackMetadataNormalizer.computeSignatureHash(
+                            activeTrack.title,
+                            activeTrack.artist,
+                            activeTrack.album
+                        )
+                        bySignature[sig]?.firstOrNull { candidate ->
+                            candidate.durationMs == 0L || activeTrack.durationMs == 0L ||
+                                kotlin.math.abs(candidate.durationMs - activeTrack.durationMs) <= 4_000L
+                        }
+                    }
+                } else {
+                    null
+                }
                 ReplayGainResolver.resolve(
-                    track = playback.currentTrack?.track,
+                    track = activeTrack,
                     queue = playback.queue.map { it.track },
                     currentIndex = playback.currentIndex,
                     shuffleEnabled = playback.shuffleEnabled,
                     mode = settings.replayGainMode,
                     preampDb = settings.replayGainPreampDb,
                     preventClipping = settings.replayGainPreventClipping,
-                    bitPerfectStatus = bitPerfectStatus
+                    bitPerfectStatus = bitPerfectStatus,
+                    vaultFallback = vaultFallback
                 )
             }
                 .distinctUntilChanged()
@@ -179,6 +229,17 @@ class PureBitApplication : Application(), ImageLoaderFactory {
             preferences = preferences
         )
         externalAudioResolver = ExternalAudioResolver(this, repository)
+        replayGainAnalysisCoordinator = ReplayGainAnalysisCoordinator(
+            context = this,
+            repository = repository,
+            vaultRepository = vaultRepository,
+            scope = appScope,
+            onTracksUpdated = { updatedTracks ->
+                appScope.launch(Dispatchers.Main.immediate) {
+                    playbackController.refreshCurrentTrackMetadata(updatedTracks)
+                }
+            }
+        )
 
         // Attach lock-free live audio engine snapshot to crash & diagnostic reports
         CrashReportManager.registerLiveContextProvider {

@@ -218,13 +218,14 @@ class PlaybackHistoryPhase1Test {
             rawDb.close()
         }
 
-        // Let Room execute MIGRATION_4_5 + strict schema verification
+        // Let Room execute MIGRATION_4_5 + MIGRATION_5_6 + strict schema verification
         val roomDb = Room.databaseBuilder(context, PureBitDatabase::class.java, dbName)
             .addMigrations(
                 PureBitDatabase.MIGRATION_1_2,
                 PureBitDatabase.MIGRATION_2_3,
                 PureBitDatabase.MIGRATION_3_4,
-                PureBitDatabase.MIGRATION_4_5
+                PureBitDatabase.MIGRATION_4_5,
+                PureBitDatabase.MIGRATION_5_6
             )
             .allowMainThreadQueries()
             .build()
@@ -351,7 +352,8 @@ class PlaybackHistoryPhase1Test {
         val vaultDb = Room.databaseBuilder(context, PureBitVaultDatabase::class.java, dbName)
             .addMigrations(
                 PureBitVaultDatabase.MIGRATION_1_2,
-                PureBitVaultDatabase.MIGRATION_2_3
+                PureBitVaultDatabase.MIGRATION_2_3,
+                PureBitVaultDatabase.MIGRATION_3_4
             )
             .allowMainThreadQueries()
             .build()
@@ -360,7 +362,7 @@ class PlaybackHistoryPhase1Test {
             assertEquals("vt_legacy_1", preserved.vaultId)
             assertEquals("Nocturne", preserved.title)
             assertEquals(PureBitVaultDatabase.SCHEMA_TAG, vaultDb.vaultMetaDao().get("schema_tag"))
-            assertEquals("purebit_vault_v3", PureBitVaultDatabase.SCHEMA_TAG)
+            assertEquals("purebit_vault_v4", PureBitVaultDatabase.SCHEMA_TAG)
 
             // Verify zero device/path columns exist on vault_playback_history
             val columns = mutableSetOf<String>()

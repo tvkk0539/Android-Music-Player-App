@@ -9,6 +9,7 @@ import com.example.audio.AudioHeaderParser
 import com.example.audio.AudioTagInspector
 import com.example.audio.EmbeddedArtworkExtractor
 import com.example.audio.ExtendedAudioTags
+import com.example.audio.ReplayGainSource
 import com.example.data.local.MediaSourceEntity
 import com.example.data.local.SourceType
 import com.example.data.local.TrackEntity
@@ -104,10 +105,10 @@ class LocalFolderScanner(
 
             walk(rootDoc, "")
 
-            // Preserve existing favorite states cleanly
+            // Preserve existing favorite states, PureBit R128 Engine analysis, and Vault-hydrated ReplayGain cleanly
             val existingTracks = discovered.map { track ->
                 val prior = repository.getTrackWithDownload(track.id)?.track
-                if (prior != null) track.copy(isFavorite = prior.isFavorite, addedAt = prior.addedAt) else track
+                mergeScannedTrackWithPrior(scanned = track, prior = prior)
             }
 
             if (existingTracks.isNotEmpty()) {
@@ -282,7 +283,12 @@ class LocalFolderScanner(
             replayGainTrackGainDb = extractedTags.replayGainTrackGainDb,
             replayGainTrackPeak = extractedTags.replayGainTrackPeak,
             replayGainAlbumGainDb = extractedTags.replayGainAlbumGainDb,
-            replayGainAlbumPeak = extractedTags.replayGainAlbumPeak
+            replayGainAlbumPeak = extractedTags.replayGainAlbumPeak,
+            replayGainSource = if (extractedTags.hasReplayGain) {
+                ReplayGainSource.EMBEDDED_TAG.dbValue
+            } else {
+                ReplayGainSource.NONE.dbValue
+            }
         )
     }
 
@@ -318,6 +324,24 @@ class LocalFolderScanner(
     }
 
     companion object {
+        fun mergeScannedTrackWithPrior(
+            scanned: TrackEntity,
+            prior: TrackEntity?
+        ): TrackEntity {
+            if (prior == null) return scanned
+            val keepPriorReplayGain = prior.isAnalyzedByR128 || (!scanned.hasReplayGain && prior.hasReplayGain)
+            return scanned.copy(
+                isFavorite = prior.isFavorite,
+                addedAt = prior.addedAt,
+                replayGainTrackGainDb = if (keepPriorReplayGain) prior.replayGainTrackGainDb else scanned.replayGainTrackGainDb,
+                replayGainTrackPeak = if (keepPriorReplayGain) prior.replayGainTrackPeak else scanned.replayGainTrackPeak,
+                replayGainAlbumGainDb = if (keepPriorReplayGain) prior.replayGainAlbumGainDb else scanned.replayGainAlbumGainDb,
+                replayGainAlbumPeak = if (keepPriorReplayGain) prior.replayGainAlbumPeak else scanned.replayGainAlbumPeak,
+                replayGainSource = if (keepPriorReplayGain) prior.replayGainSource else scanned.replayGainSource,
+                replayGainAnalyzedAt = if (keepPriorReplayGain) prior.replayGainAnalyzedAt else scanned.replayGainAnalyzedAt
+            )
+        }
+
         fun cleanTitleFromFileName(fileName: String): String {
             val base = fileName.substringBeforeLast('.')
             return base

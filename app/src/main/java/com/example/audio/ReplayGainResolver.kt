@@ -2,6 +2,7 @@ package com.example.audio
 
 import com.example.data.local.TrackEntity
 import com.example.data.prefs.ReplayGainMode
+import com.example.data.vault.VaultTrackEntity
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.log10
@@ -16,6 +17,7 @@ enum class ReplayGainTagSource(val label: String) {
 data class ReplayGainDecision(
     val mode: ReplayGainMode = ReplayGainMode.OFF,
     val tagSource: ReplayGainTagSource = ReplayGainTagSource.NONE,
+    val provenance: ReplayGainSource = ReplayGainSource.NONE,
     val isApplied: Boolean = false,
     val isBypassedForBitPerfect: Boolean = false,
     val rawTagGainDb: Double? = null,
@@ -93,7 +95,8 @@ object ReplayGainResolver {
         mode: ReplayGainMode,
         preampDb: Float,
         preventClipping: Boolean,
-        bitPerfectStatus: BitPerfectStatus
+        bitPerfectStatus: BitPerfectStatus,
+        vaultFallback: VaultTrackEntity? = null
     ): ReplayGainDecision {
         val clampedPreamp = preampDb.toDouble()
             .takeIf { it.isFinite() }
@@ -127,11 +130,16 @@ object ReplayGainResolver {
             ReplayGainMode.OFF -> false
         }
 
-        val (selectedSource, rawGain, selectedPeak) = selectTags(track, preferAlbum)
+        val (selectedSource, rawGain, selectedPeak, provenance) = selectTags(
+            track = track,
+            vaultFallback = vaultFallback,
+            preferAlbum = preferAlbum
+        )
         if (selectedSource == ReplayGainTagSource.NONE || rawGain == null) {
             return ReplayGainDecision(
                 mode = mode,
                 tagSource = ReplayGainTagSource.NONE,
+                provenance = ReplayGainSource.NONE,
                 preampDb = clampedPreamp,
                 signalStageLabel = "Bypassed · No ReplayGain Tags"
             )
@@ -141,6 +149,7 @@ object ReplayGainResolver {
             return ReplayGainDecision(
                 mode = mode,
                 tagSource = selectedSource,
+                provenance = provenance,
                 isApplied = false,
                 isBypassedForBitPerfect = true,
                 rawTagGainDb = rawGain,
@@ -190,11 +199,16 @@ object ReplayGainResolver {
             } else if (isUnity) {
                 append(" (Unity)")
             }
+            if (provenance != ReplayGainSource.NONE) {
+                append(" · ")
+                append(provenance.shortBadge)
+            }
         }
 
         return ReplayGainDecision(
             mode = mode,
             tagSource = selectedSource,
+            provenance = provenance,
             isApplied = !isUnity,
             isBypassedForBitPerfect = false,
             rawTagGainDb = rawGain,
@@ -208,26 +222,50 @@ object ReplayGainResolver {
         )
     }
 
+    private data class ResolvedTagTuple(
+        val tagSource: ReplayGainTagSource,
+        val gainDb: Double?,
+        val peak: Double?,
+        val provenance: ReplayGainSource
+    )
+
     private fun selectTags(
         track: TrackEntity,
+        vaultFallback: VaultTrackEntity?,
         preferAlbum: Boolean
-    ): Triple<ReplayGainTagSource, Double?, Double?> {
-        val trackGain = track.replayGainTrackGainDb?.takeIf { it.isFinite() }
-        val trackPeak = track.replayGainTrackPeak?.takeIf { it.isFinite() && it > 0.0 }
-        val albumGain = track.replayGainAlbumGainDb?.takeIf { it.isFinite() }
-        val albumPeak = track.replayGainAlbumPeak?.takeIf { it.isFinite() && it > 0.0 }
+    ): ResolvedTagTuple {
+        val useVault = !track.hasReplayGain && vaultFallback?.hasReplayGain == true
+        val trackGain: Double?
+        val trackPeak: Double?
+        val albumGain: Double?
+        val albumPeak: Double?
+        val provenance: ReplayGainSource
+
+        if (useVault && vaultFallback != null) {
+            trackGain = vaultFallback.replayGainTrackGainDb?.takeIf { it.isFinite() }
+            trackPeak = vaultFallback.replayGainTrackPeak?.takeIf { it.isFinite() && it > 0.0 }
+            albumGain = vaultFallback.replayGainAlbumGainDb?.takeIf { it.isFinite() }
+            albumPeak = vaultFallback.replayGainAlbumPeak?.takeIf { it.isFinite() && it > 0.0 }
+            provenance = vaultFallback.replayGainSourceEnum
+        } else {
+            trackGain = track.replayGainTrackGainDb?.takeIf { it.isFinite() }
+            trackPeak = track.replayGainTrackPeak?.takeIf { it.isFinite() && it > 0.0 }
+            albumGain = track.replayGainAlbumGainDb?.takeIf { it.isFinite() }
+            albumPeak = track.replayGainAlbumPeak?.takeIf { it.isFinite() && it > 0.0 }
+            provenance = ReplayGainSource.inferForTrack(track)
+        }
 
         return if (preferAlbum) {
             when {
-                albumGain != null -> Triple(ReplayGainTagSource.ALBUM, albumGain, albumPeak ?: trackPeak)
-                trackGain != null -> Triple(ReplayGainTagSource.TRACK, trackGain, trackPeak ?: albumPeak)
-                else -> Triple(ReplayGainTagSource.NONE, null, null)
+                albumGain != null -> ResolvedTagTuple(ReplayGainTagSource.ALBUM, albumGain, albumPeak ?: trackPeak, provenance)
+                trackGain != null -> ResolvedTagTuple(ReplayGainTagSource.TRACK, trackGain, trackPeak ?: albumPeak, provenance)
+                else -> ResolvedTagTuple(ReplayGainTagSource.NONE, null, null, ReplayGainSource.NONE)
             }
         } else {
             when {
-                trackGain != null -> Triple(ReplayGainTagSource.TRACK, trackGain, trackPeak ?: albumPeak)
-                albumGain != null -> Triple(ReplayGainTagSource.ALBUM, albumGain, albumPeak ?: trackPeak)
-                else -> Triple(ReplayGainTagSource.NONE, null, null)
+                trackGain != null -> ResolvedTagTuple(ReplayGainTagSource.TRACK, trackGain, trackPeak ?: albumPeak, provenance)
+                albumGain != null -> ResolvedTagTuple(ReplayGainTagSource.ALBUM, albumGain, albumPeak ?: trackPeak, provenance)
+                else -> ResolvedTagTuple(ReplayGainTagSource.NONE, null, null, ReplayGainSource.NONE)
             }
         }
     }

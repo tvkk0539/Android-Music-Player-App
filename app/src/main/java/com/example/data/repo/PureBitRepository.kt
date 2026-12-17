@@ -1,6 +1,7 @@
 package com.example.data.repo
 
 import androidx.room.withTransaction
+import com.example.audio.ReplayGainSource
 import com.example.data.local.AlbumSummary
 import com.example.data.local.ArtistSummary
 import com.example.data.local.DownloadEntity
@@ -27,6 +28,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.io.File
 import java.util.UUID
+
+data class VaultReplayGainHydrationItem(
+    val trackId: String,
+    val trackGainDb: Double?,
+    val trackPeak: Double?,
+    val albumGainDb: Double?,
+    val albumPeak: Double?,
+    val source: ReplayGainSource
+)
 
 class PureBitRepository(
     private val database: PureBitDatabase,
@@ -220,18 +230,140 @@ class PureBitRepository(
         trackGainDb: Double?,
         trackPeak: Double?,
         albumGainDb: Double?,
-        albumPeak: Double?
+        albumPeak: Double?,
+        source: ReplayGainSource = ReplayGainSource.EMBEDDED_TAG,
+        analyzedAtMs: Long? = null
     ) {
         if (trackId.isBlank()) return
         if (trackGainDb == null && trackPeak == null && albumGainDb == null && albumPeak == null) return
+        val existing = trackDao.getTrackWithDownloadById(trackId)?.track
+        // Never silently overwrite PureBit R128 Engine measurements during passive playback/scan backfill
+        if (existing?.isAnalyzedByR128 == true && source != ReplayGainSource.PUREBIT_R128_ENGINE) return
         trackDao.updateReplayGainTags(
             trackId = trackId,
             trackGainDb = trackGainDb,
             trackPeak = trackPeak,
             albumGainDb = albumGainDb,
-            albumPeak = albumPeak
+            albumPeak = albumPeak,
+            source = source.dbValue,
+            analyzedAtMs = analyzedAtMs
         )
     }
+
+    /**
+     * Persists explicit ReplayGain Engine (EBU R128) measurements for [trackId], preventing mixed
+     * provenance by clearing stale non-R128 album tags when saving a single-track analysis.
+     */
+    suspend fun saveEngineReplayGain(
+        trackId: String,
+        trackGainDb: Double?,
+        trackPeak: Double?,
+        albumGainDb: Double? = null,
+        albumPeak: Double? = null,
+        analyzedAtMs: Long = System.currentTimeMillis()
+    ): TrackEntity? {
+        if (trackId.isBlank()) return null
+        val existing = trackDao.getTrackWithDownloadById(trackId)?.track ?: return null
+        val resolvedTrackGain = trackGainDb ?: if (existing.isAnalyzedByR128) existing.replayGainTrackGainDb else null
+        val resolvedTrackPeak = trackPeak ?: if (existing.isAnalyzedByR128) existing.replayGainTrackPeak else null
+        val resolvedAlbumGain = albumGainDb ?: if (existing.isAnalyzedByR128) existing.replayGainAlbumGainDb else null
+        val resolvedAlbumPeak = albumPeak ?: if (existing.isAnalyzedByR128) existing.replayGainAlbumPeak else null
+
+        trackDao.replaceReplayGainTags(
+            trackId = trackId,
+            trackGainDb = resolvedTrackGain,
+            trackPeak = resolvedTrackPeak,
+            albumGainDb = resolvedAlbumGain,
+            albumPeak = resolvedAlbumPeak,
+            source = ReplayGainSource.PUREBIT_R128_ENGINE.dbValue,
+            analyzedAtMs = analyzedAtMs
+        )
+        return trackDao.getTrackWithDownloadById(trackId)?.track
+    }
+
+    /**
+     * Atomically commits unified EBU R128 Album Gain & Album Peak alongside each track's own
+     * Track Gain & Track Peak inside a single Room transaction.
+     */
+    suspend fun saveAlbumEngineReplayGain(
+        albumGainDb: Double,
+        albumPeak: Double,
+        trackResults: List<Triple<String, Double, Double>>,
+        analyzedAtMs: Long = System.currentTimeMillis()
+    ): List<TrackWithDownload> {
+        if (trackResults.isEmpty()) return emptyList()
+        database.withTransaction {
+            for ((trackId, trackGainDb, trackPeak) in trackResults) {
+                if (trackId.isBlank()) continue
+                trackDao.replaceReplayGainTags(
+                    trackId = trackId,
+                    trackGainDb = trackGainDb,
+                    trackPeak = trackPeak,
+                    albumGainDb = albumGainDb,
+                    albumPeak = albumPeak,
+                    source = ReplayGainSource.PUREBIT_R128_ENGINE.dbValue,
+                    analyzedAtMs = analyzedAtMs
+                )
+            }
+        }
+        val ids = trackResults.map { it.first }.filter { it.isNotBlank() }
+        return if (ids.isEmpty()) {
+            emptyList()
+        } else {
+            ids.chunked(900).flatMap { trackDao.getTracksWithDownloadsByIds(it) }
+        }
+    }
+
+    /**
+     * Hydrates matched Library tracks inside `purebit_library.db` from curated Vault ReplayGain
+     * records (typically after a Vault backup restore or fresh device scan) inside one transaction.
+     * Preserves `rg_analyzed_at` and leaves all `forensics_*` and metadata columns untouched.
+     */
+    suspend fun hydrateReplayGainFromVaultBatch(
+        items: List<VaultReplayGainHydrationItem>
+    ): List<TrackWithDownload> {
+        if (items.isEmpty()) return emptyList()
+        val updatedIds = ArrayList<String>(items.size)
+        database.withTransaction {
+            for (item in items) {
+                if (item.trackId.isBlank()) continue
+                val existing = trackDao.getTrackWithDownloadById(item.trackId)?.track ?: continue
+                trackDao.replaceReplayGainTags(
+                    trackId = item.trackId,
+                    trackGainDb = item.trackGainDb,
+                    trackPeak = item.trackPeak,
+                    albumGainDb = item.albumGainDb,
+                    albumPeak = item.albumPeak,
+                    source = item.source.dbValue,
+                    analyzedAtMs = existing.replayGainAnalyzedAt
+                )
+                updatedIds.add(item.trackId)
+            }
+        }
+        return if (updatedIds.isEmpty()) {
+            emptyList()
+        } else {
+            updatedIds.distinct().chunked(900).flatMap { trackDao.getTracksWithDownloadsByIds(it) }
+        }
+    }
+
+    suspend fun getAlbumTracksWithDownloads(albumName: String): List<TrackWithDownload> {
+        val exact = trackDao.getTracksWithDownloadsByAlbum(albumName)
+        return if (albumName == "Single / Unknown Album") {
+            val blank = trackDao.getTracksWithDownloadsByAlbum("")
+            (exact + blank).distinctBy { it.track.id }
+        } else {
+            exact
+        }
+    }
+
+    suspend fun getTracksWithDownloadsByIds(trackIds: List<String>): List<TrackWithDownload> {
+        if (trackIds.isEmpty()) return emptyList()
+        return trackIds.chunked(900).flatMap { trackDao.getTracksWithDownloadsByIds(it) }
+    }
+
+    suspend fun getVaultLinkByLocalTrackId(localTrackId: String): VaultTrackLinkEntity? =
+        vaultLinkDao.getLinkByLocalTrackId(localTrackId)
 
     suspend fun deleteTrack(trackId: String) {
         val download = downloadDao.getDownload(trackId)

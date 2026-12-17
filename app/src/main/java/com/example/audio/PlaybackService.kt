@@ -185,7 +185,8 @@ class PlaybackService : MediaSessionService() {
                                     trackGainDb = tags.replayGainTrackGainDb,
                                     trackPeak = tags.replayGainTrackPeak,
                                     albumGainDb = tags.replayGainAlbumGainDb,
-                                    albumPeak = tags.replayGainAlbumPeak
+                                    albumPeak = tags.replayGainAlbumPeak,
+                                    source = ReplayGainSource.EMBEDDED_TAG
                                 )
                             }
                         }

@@ -25,7 +25,7 @@ import java.util.UUID
         VaultMetaEntity::class,
         VaultPlaybackHistoryEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class PureBitVaultDatabase : RoomDatabase() {
@@ -36,7 +36,7 @@ abstract class PureBitVaultDatabase : RoomDatabase() {
 
     companion object {
         const val DB_NAME = "purebit_vault.db"
-        const val SCHEMA_TAG = "purebit_vault_v3"
+        const val SCHEMA_TAG = "purebit_vault_v4"
 
         /**
          * Non-destructive upgrade from v1 → v2.
@@ -77,6 +77,26 @@ abstract class PureBitVaultDatabase : RoomDatabase() {
                 )
                 db.execSQL(
                     "INSERT OR REPLACE INTO `vault_meta` (`key`, `value`) VALUES ('schema_tag', ?)",
+                    arrayOf("purebit_vault_v3")
+                )
+            }
+        }
+
+        /**
+         * Non-destructive upgrade from v3 → v4.
+         * Preserves 100% of curated Vault tracks, playlists, favorites, and portable history while
+         * adding zero-path ReplayGain loudness & provenance columns (`rg_*`, `rg_source`) so
+         * purebit_vault.db retains PureBit R128 / server / file loudness metadata across backups.
+         */
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `vault_tracks` ADD COLUMN `rg_track_gain` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `vault_tracks` ADD COLUMN `rg_track_peak` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `vault_tracks` ADD COLUMN `rg_album_gain` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `vault_tracks` ADD COLUMN `rg_album_peak` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `vault_tracks` ADD COLUMN `rg_source` TEXT NOT NULL DEFAULT 'NONE'")
+                db.execSQL(
+                    "INSERT OR REPLACE INTO `vault_meta` (`key`, `value`) VALUES ('schema_tag', ?)",
                     arrayOf(SCHEMA_TAG)
                 )
             }
@@ -115,7 +135,7 @@ abstract class PureBitVaultDatabase : RoomDatabase() {
                 PureBitVaultDatabase::class.java,
                 DB_NAME
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)

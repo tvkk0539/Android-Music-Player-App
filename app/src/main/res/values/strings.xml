@@ -257,4 +257,22 @@
     <string name="cd_vault_delivery_offline">Played from offline download</string>
     <string name="cd_vault_delivery_local">Played from local audio file</string>
     <string name="cd_vault_delivery_vault">Curated Vault play</string>
+
+    <!-- On-Device EBU R128 ReplayGain Engine & Provenance -->
+    <string name="rg_analyze_track_action">Analyze ReplayGain (R128)</string>
+    <string name="rg_reanalyze_track_action">Re-analyze with PureBit Engine</string>
+    <string name="rg_analyze_vault_track_action">Analyze ReplayGain &amp; Save to Vault</string>
+    <string name="rg_reanalyze_vault_track_action">Re-analyze ReplayGain to Vault</string>
+    <string name="rg_analyze_album_action">Analyze Album ReplayGain</string>
+    <string name="rg_recalculate_album_action">Recalculate Full Album (R128)</string>
+    <string name="rg_analyze_vault_album_action">Analyze Album ReplayGain to Vault</string>
+    <string name="rg_recalculate_vault_album_action">Recalculate Vault Album (R128)</string>
+    <string name="rg_download_offline_hint">Download offline to analyze</string>
+    <string name="rg_link_offline_hint">Link offline file to analyze</string>
+    <string name="rg_run_engine_inline">Run R128 Engine</string>
+    <string name="rg_reanalyze_inline">Re-analyze</string>
+    <string name="rg_source_field_label">REPLAYGAIN SOURCE</string>
+    <string name="cd_analyze_replaygain">Analyze ReplayGain loudness</string>
+    <string name="cd_cancel_replaygain">Cancel ReplayGain analysis</string>
+    <string name="cd_album_more_options">Album options</string>
 </resources>

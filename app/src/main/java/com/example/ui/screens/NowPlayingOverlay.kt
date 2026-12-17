@@ -55,6 +55,7 @@ import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material3.Button
@@ -98,20 +99,25 @@ import androidx.media3.common.Player
 import com.example.R
 import com.example.audio.BitPerfectStatus
 import com.example.audio.PlaybackUiState
+import com.example.audio.ReplayGainSource
 import com.example.audio.SignalPathState
+import com.example.audio.r128.ReplayGainAnalysisUiState
 import com.example.data.local.MediaSourceEntity
 import com.example.data.local.PlaylistWithCount
 import com.example.data.local.SourceType
 import com.example.data.local.TrackEntity
 import com.example.data.local.TrackOrigin
+import com.example.data.vault.VaultTrackEntity
 import com.example.source.ExternalAudioResolver
 import com.example.source.opensubsonic.OpenSubsonicDownloadResolver
 import com.example.ui.LyricsUiState
 import com.example.ui.components.AlbumArtwork
 import com.example.ui.components.AudioSpecBadge
 import com.example.ui.components.LyricsViewportStyle
+import com.example.ui.components.ReplayGainAnalysisProgressBanner
 import com.example.ui.components.SignalPathPill
 import com.example.ui.components.SyncedLyricsViewport
+import com.example.ui.components.buildReplayGainMenuSubtitle
 import com.example.ui.components.formatDuration
 import com.example.ui.theme.LocalPureBitColors
 import com.example.ui.theme.MonoSpecStyle
@@ -227,6 +233,11 @@ fun FullNowPlayingOverlay(
     isInVault: Boolean,
     isActiveFavorite: Boolean,
     activeTrackSource: MediaSourceEntity? = null,
+    matchedVaultTrack: VaultTrackEntity? = null,
+    replayGainAnalysisState: ReplayGainAnalysisUiState = ReplayGainAnalysisUiState(),
+    onAnalyzeTrackReplayGain: () -> Unit = {},
+    onAnalyzeAlbumReplayGain: () -> Unit = {},
+    onCancelReplayGainAnalysis: () -> Unit = {},
     onCollapse: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -822,6 +833,81 @@ fun FullNowPlayingOverlay(
                                 )
                             }
 
+                            HorizontalDivider(color = ext.hairlineBorder)
+
+                            val trackRgSource = when {
+                                track.hasReplayGain -> track.replayGainSourceEnum
+                                matchedVaultTrack?.hasReplayGain == true -> matchedVaultTrack.replayGainSourceEnum
+                                else -> ReplayGainSource.NONE
+                            }
+                            val trackRgSubtitle = buildReplayGainMenuSubtitle(
+                                source = trackRgSource,
+                                isOfflineReady = current.isOfflineReady
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(
+                                            text = stringResource(
+                                                if (trackRgSource == ReplayGainSource.NONE) {
+                                                    R.string.rg_analyze_track_action
+                                                } else {
+                                                    R.string.rg_reanalyze_track_action
+                                                }
+                                            )
+                                        )
+                                        if (trackRgSubtitle != null) {
+                                            Text(
+                                                text = trackRgSubtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.GraphicEq,
+                                        contentDescription = null,
+                                        tint = if (current.isOfflineReady) ext.hiResGold else ext.mutedText
+                                    )
+                                },
+                                enabled = current.isOfflineReady && !replayGainAnalysisState.isRunning,
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onAnalyzeTrackReplayGain()
+                                },
+                                modifier = Modifier.testTag("menu_now_playing_analyze_track_rg")
+                            )
+
+                            if (!isExternalPreview && track.album.isNotBlank()) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(stringResource(R.string.rg_analyze_album_action))
+                                            Text(
+                                                text = "Prioritizes untagged offline tracks",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.GraphicEq,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    enabled = !replayGainAnalysisState.isRunning,
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        onAnalyzeAlbumReplayGain()
+                                    },
+                                    modifier = Modifier.testTag("menu_now_playing_analyze_album_rg")
+                                )
+                            }
+
                             if (isInVault) {
                                 HorizontalDivider(color = ext.hairlineBorder)
                                 DropdownMenuItem(
@@ -1054,6 +1140,11 @@ fun FullNowPlayingOverlay(
                 }
             }
 
+            ReplayGainAnalysisProgressBanner(
+                state = replayGainAnalysisState,
+                onCancel = onCancelReplayGainAnalysis
+            )
+
             Spacer(modifier = Modifier.height(16.dp))
         }
 
@@ -1065,6 +1156,13 @@ fun FullNowPlayingOverlay(
                 lyricsState = lyricsState,
                 isInVault = isInVault,
                 source = activeTrackSource,
+                matchedVaultTrack = matchedVaultTrack,
+                isAnalyzingReplayGain = replayGainAnalysisState.isRunning,
+                onAnalyzeReplayGain = if (current.isOfflineReady) {
+                    { onAnalyzeTrackReplayGain() }
+                } else {
+                    null
+                },
                 onInspectSignalPath = onOpenSignalPath,
                 onDismiss = { showTrackDetailsSheet = false }
             )
@@ -1398,11 +1496,20 @@ fun SignalPathBottomSheet(
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             }
 
+            val rgDecision = signalPath.replayGainDecision
+            val rgDisplayValue = if (rgDecision.provenance != ReplayGainSource.NONE &&
+                !rgDecision.signalStageLabel.contains(rgDecision.provenance.shortBadge)
+            ) {
+                "${rgDecision.signalStageLabel} · ${rgDecision.provenance.shortBadge}"
+            } else {
+                rgDecision.signalStageLabel
+            }
+
             SignalStageRow("01 · SOURCE", signalPath.sourceFormatLabel, statusColor)
             SignalStageRow("02 · MEDIA3 DECODER", signalPath.decoderFormatLabel, statusColor)
             SignalStageRow(
                 stageLabel = "03 · REPLAYGAIN DSP",
-                value = signalPath.replayGainDecision.signalStageLabel,
+                value = rgDisplayValue,
                 dotColor = replayGainDotColor,
                 modifier = Modifier.testTag("signal_path_replaygain_stage")
             )

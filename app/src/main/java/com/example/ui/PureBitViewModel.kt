@@ -15,6 +15,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.PureBitApplication
 import com.example.audio.PlaybackUiState
 import com.example.audio.SignalPathState
+import com.example.audio.r128.ReplayGainAlbumPassMode
+import com.example.audio.r128.ReplayGainAnalysisUiState
 import com.example.cloud.DriveAuthOutcome
 import com.example.cloud.DriveUnauthorizedException
 import com.example.cloud.DriveVaultSnapshot
@@ -191,6 +193,7 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
     private val offlineLyricsRepository = app.offlineLyricsRepository
     private val externalAudioResolver = app.externalAudioResolver
     private val openSubsonicSyncEngine = app.openSubsonicSyncEngine
+    private val replayGainAnalysisCoordinator = app.replayGainAnalysisCoordinator
 
     val settings: StateFlow<AudioEngineSettings> = repository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AudioEngineSettings())
@@ -242,6 +245,7 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.state
     val signalPathState: StateFlow<SignalPathState> = app.usbDacAudioController.signalPath
+    val replayGainAnalysisState: StateFlow<ReplayGainAnalysisUiState> = replayGainAnalysisCoordinator.uiState
 
     private val _scanProgress = MutableStateFlow(ScanProgress())
     val scanProgress: StateFlow<ScanProgress> = _scanProgress.asStateFlow()
@@ -342,6 +346,14 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
                 .collectLatest { currentTrack ->
                     loadLyricsForTrackInternal(currentTrack, forceRefresh = false)
                 }
+        }
+
+        viewModelScope.launch {
+            replayGainAnalysisCoordinator.completionEvents.collect { outcome ->
+                if (outcome.summaryMessage.isNotBlank()) {
+                    _snackbarEvents.tryEmit(outcome.summaryMessage)
+                }
+            }
         }
     }
 
@@ -1336,7 +1348,13 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
                 val msg = if (result.totalVaultTracks == 0) {
                     "Your Lifetime Vault is empty — save favorite tracks first"
                 } else {
-                    "Vault matched ${result.matchedCount}/${result.totalVaultTracks} (${result.reviewNeededCount} review, ${result.unmatchedCount} missing) in ${result.durationMs}ms"
+                    buildString {
+                        append("Vault matched ${result.matchedCount}/${result.totalVaultTracks} (${result.reviewNeededCount} review, ${result.unmatchedCount} missing)")
+                        if (result.hydratedReplayGainCount > 0) {
+                            append(" · ${result.hydratedReplayGainCount} ReplayGain synced")
+                        }
+                        append(" in ${result.durationMs}ms")
+                    }
                 }
                 _snackbarEvents.tryEmit(msg)
             }
@@ -2024,6 +2042,51 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // On-Device EBU R128 ReplayGain Engine Actions
+    // -------------------------------------------------------------------------
+
+    fun analyzeTrackReplayGain(trackWithDownload: TrackWithDownload) {
+        replayGainAnalysisCoordinator.analyzeSingleTrack(trackWithDownload)
+    }
+
+    fun analyzeVaultTrackReplayGain(resolvedTrack: VaultResolvedTrack) {
+        replayGainAnalysisCoordinator.analyzeVaultTrack(resolvedTrack)
+    }
+
+    fun analyzeAlbumReplayGain(
+        albumName: String,
+        albumTracks: List<TrackWithDownload> = emptyList(),
+        mode: ReplayGainAlbumPassMode = ReplayGainAlbumPassMode.MISSING_FIRST_PRIORITIZED
+    ) {
+        viewModelScope.launch {
+            val resolvedTracks = withContext(Dispatchers.IO) {
+                if (albumTracks.isNotEmpty()) {
+                    albumTracks
+                } else {
+                    repository.getAlbumTracksWithDownloads(albumName)
+                }
+            }
+            replayGainAnalysisCoordinator.analyzeAlbum(
+                albumName = albumName,
+                albumTracks = resolvedTracks,
+                expectedTotalTrackCount = resolvedTracks.size,
+                mode = mode
+            )
+        }
+    }
+
+    fun analyzeVaultAlbumReplayGain(
+        album: VaultResolvedAlbum,
+        mode: ReplayGainAlbumPassMode = ReplayGainAlbumPassMode.MISSING_FIRST_PRIORITIZED
+    ) {
+        replayGainAnalysisCoordinator.analyzeVaultAlbum(album = album, mode = mode)
+    }
+
+    fun cancelReplayGainAnalysis() {
+        replayGainAnalysisCoordinator.cancel()
     }
 }
 

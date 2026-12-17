@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VaultTrackLinkEntity::class,
         PlaybackHistoryEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class PureBitDatabase : RoomDatabase() {
@@ -146,6 +146,34 @@ abstract class PureBitDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive upgrade from v5 → v6.
+         * Adds `rg_source` provenance and `rg_analyzed_at` timestamp to `tracks`, and backfills
+         * provenance cleanly for any pre-existing server or embedded ReplayGain rows.
+         */
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `rg_source` TEXT NOT NULL DEFAULT 'NONE'")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `rg_analyzed_at` INTEGER DEFAULT NULL")
+                db.execSQL(
+                    """
+                    UPDATE `tracks`
+                    SET `rg_source` = 'OPENSUBSONIC_SERVER'
+                    WHERE (`rg_track_gain` IS NOT NULL OR `rg_track_peak` IS NOT NULL OR `rg_album_gain` IS NOT NULL OR `rg_album_peak` IS NOT NULL)
+                      AND `source_type` = 'CLOUD'
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE `tracks`
+                    SET `rg_source` = 'EMBEDDED_TAG'
+                    WHERE (`rg_track_gain` IS NOT NULL OR `rg_track_peak` IS NOT NULL OR `rg_album_gain` IS NOT NULL OR `rg_album_peak` IS NOT NULL)
+                      AND `source_type` != 'CLOUD'
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): PureBitDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -153,7 +181,7 @@ abstract class PureBitDatabase : RoomDatabase() {
                     PureBitDatabase::class.java,
                     "purebit_library.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

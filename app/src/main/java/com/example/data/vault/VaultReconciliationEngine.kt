@@ -1,5 +1,6 @@
 package com.example.data.vault
 
+import com.example.data.local.TrackEntity
 import com.example.data.local.TrackWithDownload
 import com.example.data.local.VaultMatchStatus
 import com.example.data.local.VaultMatchTier
@@ -62,7 +63,8 @@ data class ReconciliationRunResult(
     val matchedCount: Int,
     val reviewNeededCount: Int,
     val unmatchedCount: Int,
-    val durationMs: Long
+    val durationMs: Long,
+    val hydratedReplayGainCount: Int = 0
 ) {
     val needsAttentionCount: Int get() = reviewNeededCount + unmatchedCount
 }
@@ -101,7 +103,8 @@ data class VaultResolvedArtist(
  */
 class VaultReconciliationEngine(
     private val vaultRepository: VaultRepository,
-    private val libraryRepository: PureBitRepository
+    private val libraryRepository: PureBitRepository,
+    private val onLibraryTracksHydrated: (List<TrackWithDownload>) -> Unit = {}
 ) {
     private val reconcileMutex = Mutex()
 
@@ -282,8 +285,24 @@ class VaultReconciliationEngine(
                     }
                 }
 
-                withContext(Dispatchers.IO) {
+                val hydrationPlan = withContext(Dispatchers.Default) {
+                    VaultReplayGainHydrator.planBatch(
+                        links = computedLinks,
+                        vaultTracksById = vaultTracks.associateBy { it.vaultId },
+                        localTracksById = localTracks.associateBy { it.id }
+                    )
+                }
+
+                val hydratedTracks = withContext(Dispatchers.IO) {
                     libraryRepository.replaceAllVaultLinks(computedLinks)
+                    if (hydrationPlan.isNotEmpty()) {
+                        libraryRepository.hydrateReplayGainFromVaultBatch(hydrationPlan)
+                    } else {
+                        emptyList()
+                    }
+                }
+                if (hydratedTracks.isNotEmpty()) {
+                    onLibraryTracksHydrated(hydratedTracks)
                 }
 
                 val matched = computedLinks.count { it.matchStatus == VaultMatchStatus.MATCHED }
@@ -294,7 +313,7 @@ class VaultReconciliationEngine(
 
                 CrashReportManager.recordBreadcrumb(
                     "VAULT_BRIDGE",
-                    "Reconciled(${triggerReason}) ${vaultTracks.size} vault tracks in ${elapsed}ms: matched=$matched review=$review missing=$unmatched"
+                    "Reconciled(${triggerReason}) ${vaultTracks.size} vault tracks in ${elapsed}ms: matched=$matched review=$review missing=$unmatched rgHydrated=${hydratedTracks.size}"
                 )
 
                 ReconciliationRunResult(
@@ -302,7 +321,8 @@ class VaultReconciliationEngine(
                     matchedCount = matched,
                     reviewNeededCount = review,
                     unmatchedCount = unmatched,
-                    durationMs = elapsed
+                    durationMs = elapsed,
+                    hydratedReplayGainCount = hydratedTracks.size
                 )
             } finally {
                 _isReconciling.value = false
@@ -318,20 +338,20 @@ class VaultReconciliationEngine(
             val link = libraryRepository.getVaultLink(vaultTrackId) ?: return@withContext false
             val candidateId = link.candidateTrackId ?: return@withContext false
             val targetTrack = libraryRepository.getTrackWithDownload(candidateId) ?: return@withContext false
-            libraryRepository.upsertVaultLink(
-                VaultTrackLinkEntity(
-                    vaultTrackId = vaultTrackId,
-                    localTrackId = targetTrack.track.id,
-                    matchStatus = VaultMatchStatus.MATCHED,
-                    matchTier = VaultMatchTier.MANUAL,
-                    confidence = 100,
-                    candidateTrackId = null,
-                    candidateConfidence = 0,
-                    matchReason = "Confirmed from review · ${targetTrack.track.technicalBadge}",
-                    isManualPin = true,
-                    linkedAt = System.currentTimeMillis()
-                )
+            val confirmedLink = VaultTrackLinkEntity(
+                vaultTrackId = vaultTrackId,
+                localTrackId = targetTrack.track.id,
+                matchStatus = VaultMatchStatus.MATCHED,
+                matchTier = VaultMatchTier.MANUAL,
+                confidence = 100,
+                candidateTrackId = null,
+                candidateConfidence = 0,
+                matchReason = "Confirmed from review · ${targetTrack.track.technicalBadge}",
+                isManualPin = true,
+                linkedAt = System.currentTimeMillis()
             )
+            libraryRepository.upsertVaultLink(confirmedLink)
+            hydrateMatchedLinksLocked(listOf(confirmedLink to targetTrack.track))
             CrashReportManager.recordBreadcrumb("VAULT_BRIDGE", "Confirmed review candidate for $vaultTrackId")
             true
         }
@@ -349,25 +369,27 @@ class VaultReconciliationEngine(
             if (pending.isEmpty()) return@withContext 0
             val tracksById = libraryRepository.getAllTracksOnce().associateBy { it.id }
             val now = System.currentTimeMillis()
+            val confirmedPairs = mutableListOf<Pair<VaultTrackLinkEntity, com.example.data.local.TrackEntity>>()
             var approved = 0
             for (link in pending) {
                 val target = link.candidateTrackId?.let { tracksById[it] } ?: continue
-                libraryRepository.upsertVaultLink(
-                    VaultTrackLinkEntity(
-                        vaultTrackId = link.vaultTrackId,
-                        localTrackId = target.id,
-                        matchStatus = VaultMatchStatus.MATCHED,
-                        matchTier = VaultMatchTier.MANUAL,
-                        confidence = 100,
-                        candidateTrackId = null,
-                        candidateConfidence = 0,
-                        matchReason = "Confirmed from review · ${target.technicalBadge}",
-                        isManualPin = true,
-                        linkedAt = now
-                    )
+                val confirmedLink = VaultTrackLinkEntity(
+                    vaultTrackId = link.vaultTrackId,
+                    localTrackId = target.id,
+                    matchStatus = VaultMatchStatus.MATCHED,
+                    matchTier = VaultMatchTier.MANUAL,
+                    confidence = 100,
+                    candidateTrackId = null,
+                    candidateConfidence = 0,
+                    matchReason = "Confirmed from review · ${target.technicalBadge}",
+                    isManualPin = true,
+                    linkedAt = now
                 )
+                libraryRepository.upsertVaultLink(confirmedLink)
+                confirmedPairs.add(confirmedLink to target)
                 approved++
             }
+            hydrateMatchedLinksLocked(confirmedPairs)
             if (approved > 0) {
                 CrashReportManager.recordBreadcrumb("VAULT_BRIDGE", "Bulk confirmed $approved review candidates")
             }
@@ -405,20 +427,20 @@ class VaultReconciliationEngine(
     suspend fun pinManualLink(vaultTrackId: String, localTrackId: String): Boolean = reconcileMutex.withLock {
         withContext(Dispatchers.IO) {
             val target = libraryRepository.getTrackWithDownload(localTrackId) ?: return@withContext false
-            libraryRepository.upsertVaultLink(
-                VaultTrackLinkEntity(
-                    vaultTrackId = vaultTrackId,
-                    localTrackId = target.track.id,
-                    matchStatus = VaultMatchStatus.MATCHED,
-                    matchTier = VaultMatchTier.MANUAL,
-                    confidence = 100,
-                    candidateTrackId = null,
-                    candidateConfidence = 0,
-                    matchReason = "Pinned manually · ${target.track.technicalBadge}",
-                    isManualPin = true,
-                    linkedAt = System.currentTimeMillis()
-                )
+            val pinnedLink = VaultTrackLinkEntity(
+                vaultTrackId = vaultTrackId,
+                localTrackId = target.track.id,
+                matchStatus = VaultMatchStatus.MATCHED,
+                matchTier = VaultMatchTier.MANUAL,
+                confidence = 100,
+                candidateTrackId = null,
+                candidateConfidence = 0,
+                matchReason = "Pinned manually · ${target.track.technicalBadge}",
+                isManualPin = true,
+                linkedAt = System.currentTimeMillis()
             )
+            libraryRepository.upsertVaultLink(pinnedLink)
+            hydrateMatchedLinksLocked(listOf(pinnedLink to target.track))
             CrashReportManager.recordBreadcrumb("VAULT_BRIDGE", "Pinned manual link for $vaultTrackId")
             true
         }
@@ -445,6 +467,43 @@ class VaultReconciliationEngine(
         }
         withContext(Dispatchers.IO) {
             libraryRepository.upsertVaultLink(recomputed)
+            if (recomputed.matchStatus == VaultMatchStatus.MATCHED && recomputed.localTrackId != null) {
+                val matchedLocal = localTracks.firstOrNull { it.id == recomputed.localTrackId }
+                if (matchedLocal != null) {
+                    hydrateMatchedLinksLocked(listOf(recomputed to matchedLocal))
+                }
+            }
+        }
+    }
+
+    private suspend fun hydrateMatchedLinksLocked(
+        pairs: List<Pair<VaultTrackLinkEntity, TrackEntity>>
+    ) {
+        val matchedPairs = pairs.filter { (link, _) ->
+            link.matchStatus == VaultMatchStatus.MATCHED && !link.localTrackId.isNullOrBlank()
+        }
+        if (matchedPairs.isEmpty()) return
+
+        val vaultIds = matchedPairs.mapTo(LinkedHashSet()) { it.first.vaultTrackId }
+        val vaultTracksById = vaultRepository.getAllVaultTracksOnce()
+            .filter { it.vaultId in vaultIds }
+            .associateBy { it.vaultId }
+        val localTracksById = matchedPairs.associate { (_, local) -> local.id to local }
+
+        val plan = VaultReplayGainHydrator.planBatch(
+            links = matchedPairs.map { it.first },
+            vaultTracksById = vaultTracksById,
+            localTracksById = localTracksById
+        )
+        if (plan.isEmpty()) return
+
+        val hydrated = libraryRepository.hydrateReplayGainFromVaultBatch(plan)
+        if (hydrated.isNotEmpty()) {
+            onLibraryTracksHydrated(hydrated)
+            CrashReportManager.recordBreadcrumb(
+                "VAULT_BRIDGE",
+                "Hydrated ${hydrated.size} Library track(s) with Vault ReplayGain on link confirm"
+            )
         }
     }
 }

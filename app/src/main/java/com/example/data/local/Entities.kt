@@ -7,6 +7,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Relation
+import com.example.audio.ReplayGainSource
 
 object SourceType {
     const val LOCAL_FOLDER = "LOCAL_FOLDER"
@@ -89,6 +90,8 @@ data class TrackEntity(
     @ColumnInfo(name = "rg_track_peak") val replayGainTrackPeak: Double? = null,
     @ColumnInfo(name = "rg_album_gain") val replayGainAlbumGainDb: Double? = null,
     @ColumnInfo(name = "rg_album_peak") val replayGainAlbumPeak: Double? = null,
+    @ColumnInfo(name = "rg_source") val replayGainSource: String = ReplayGainSource.NONE.dbValue,
+    @ColumnInfo(name = "rg_analyzed_at") val replayGainAnalyzedAt: Long? = null,
     @ColumnInfo(name = "forensics_mastering_grade") val forensicsMasteringGrade: String? = null,
     @ColumnInfo(name = "forensics_dr_score") val forensicsDrScore: Double? = null,
     @ColumnInfo(name = "forensics_lufs") val forensicsLufs: Double? = null,
@@ -103,6 +106,12 @@ data class TrackEntity(
             replayGainTrackPeak != null ||
             replayGainAlbumGainDb != null ||
             replayGainAlbumPeak != null
+
+    val replayGainSourceEnum: ReplayGainSource
+        get() = ReplayGainSource.inferForTrack(this)
+
+    val isAnalyzedByR128: Boolean
+        get() = ReplayGainSource.fromDbValue(replayGainSource) == ReplayGainSource.PUREBIT_R128_ENGINE
 
     val hasNeonForensics: Boolean
         get() = !forensicsMasteringGrade.isNullOrBlank() ||

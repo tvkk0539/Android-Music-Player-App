@@ -38,6 +38,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,12 +60,14 @@ import com.example.R
 import com.example.audio.AudioTagInspector
 import com.example.audio.ExtendedAudioTags
 import com.example.audio.PlaybackUiState
+import com.example.audio.ReplayGainSource
 import com.example.audio.SignalPathState
 import com.example.data.local.MediaSourceEntity
 import com.example.data.local.SourceType
 import com.example.data.local.TrackEntity
 import com.example.data.local.TrackOrigin
 import com.example.data.local.TrackWithDownload
+import com.example.data.vault.VaultTrackEntity
 import com.example.source.ExternalAudioResolver
 import com.example.source.opensubsonic.OpenSubsonicAuthSigner
 import com.example.source.opensubsonic.OpenSubsonicDownloadResolver
@@ -73,9 +76,12 @@ import com.example.ui.components.AlbumArtwork
 import com.example.ui.components.AudioSpecBadge
 import com.example.ui.components.formatDuration
 import com.example.ui.components.formatFileSize
+import com.example.ui.components.replayGainProvenancePalette
 import com.example.ui.theme.LocalPureBitColors
 import com.example.ui.theme.MonoSpecStyle
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 /**
@@ -94,6 +100,9 @@ fun TrackDetailsBottomSheet(
     lyricsState: LyricsUiState,
     isInVault: Boolean,
     source: MediaSourceEntity? = null,
+    matchedVaultTrack: VaultTrackEntity? = null,
+    isAnalyzingReplayGain: Boolean = false,
+    onAnalyzeReplayGain: (() -> Unit)? = null,
     onInspectSignalPath: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -132,14 +141,34 @@ fun TrackDetailsBottomSheet(
     }
     val effectiveDiscTotal = liveTags.discTotal
     val effectiveLabel = liveTags.label
-    val effectiveRgTrackGain = track.replayGainTrackGainDb ?: liveTags.replayGainTrackGainDb
-    val effectiveRgTrackPeak = track.replayGainTrackPeak ?: liveTags.replayGainTrackPeak
-    val effectiveRgAlbumGain = track.replayGainAlbumGainDb ?: liveTags.replayGainAlbumGainDb
-    val effectiveRgAlbumPeak = track.replayGainAlbumPeak ?: liveTags.replayGainAlbumPeak
+    val useVaultRgFallback = !track.hasReplayGain && matchedVaultTrack?.hasReplayGain == true
+    val effectiveRgTrackGain = track.replayGainTrackGainDb
+        ?: if (useVaultRgFallback) matchedVaultTrack?.replayGainTrackGainDb else null
+        ?: liveTags.replayGainTrackGainDb
+    val effectiveRgTrackPeak = track.replayGainTrackPeak
+        ?: if (useVaultRgFallback) matchedVaultTrack?.replayGainTrackPeak else null
+        ?: liveTags.replayGainTrackPeak
+    val effectiveRgAlbumGain = track.replayGainAlbumGainDb
+        ?: if (useVaultRgFallback) matchedVaultTrack?.replayGainAlbumGainDb else null
+        ?: liveTags.replayGainAlbumGainDb
+    val effectiveRgAlbumPeak = track.replayGainAlbumPeak
+        ?: if (useVaultRgFallback) matchedVaultTrack?.replayGainAlbumPeak else null
+        ?: liveTags.replayGainAlbumPeak
     val hasEffectiveReplayGain = effectiveRgTrackGain != null ||
         effectiveRgTrackPeak != null ||
         effectiveRgAlbumGain != null ||
         effectiveRgAlbumPeak != null
+    val effectiveRgSource = when {
+        track.hasReplayGain -> track.replayGainSourceEnum
+        useVaultRgFallback && matchedVaultTrack != null -> matchedVaultTrack.replayGainSourceEnum
+        liveTags.replayGainTrackGainDb != null ||
+            liveTags.replayGainTrackPeak != null ||
+            liveTags.replayGainAlbumGainDb != null ||
+            liveTags.replayGainAlbumPeak != null -> ReplayGainSource.EMBEDDED_TAG
+        else -> ReplayGainSource.NONE
+    }
+    val rgVaultSynced = isInVault && (matchedVaultTrack?.hasReplayGain == true ||
+        effectiveRgSource == ReplayGainSource.PUREBIT_R128_ENGINE)
 
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
@@ -267,7 +296,9 @@ fun TrackDetailsBottomSheet(
                             rgTrackGain = effectiveRgTrackGain,
                             rgTrackPeak = effectiveRgTrackPeak,
                             rgAlbumGain = effectiveRgAlbumGain,
-                            rgAlbumPeak = effectiveRgAlbumPeak
+                            rgAlbumPeak = effectiveRgAlbumPeak,
+                            rgSource = effectiveRgSource,
+                            rgVaultSynced = rgVaultSynced
                         )
                         clipboard.setText(AnnotatedString(summary))
                         copied = true
@@ -624,17 +655,108 @@ fun TrackDetailsBottomSheet(
                 }
             }
 
-            // Section 3C: ReplayGain Loudness Telemetry (OpenSubsonic or Local Binary Tags)
-            if (hasEffectiveReplayGain) {
+            // Section 3C: ReplayGain Loudness Telemetry & Provenance Differentiation
+            if (hasEffectiveReplayGain || current.isOfflineReady) {
                 val replayGainTiles = buildList<Pair<String, String>> {
                     effectiveRgTrackGain?.let { add("TRACK GAIN" to formatGainDb(it)) }
                     effectiveRgTrackPeak?.let { add("TRACK PEAK" to formatPeakLinear(it)) }
                     effectiveRgAlbumGain?.let { add("ALBUM GAIN" to formatGainDb(it)) }
                     effectiveRgAlbumPeak?.let { add("ALBUM PEAK" to formatPeakLinear(it)) }
                 }
+                val sourcePalette = replayGainProvenancePalette(effectiveRgSource)
+                val analyzedDateLabel = track.replayGainAnalyzedAt?.let { epochMs ->
+                    runCatching {
+                        SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(epochMs))
+                    }.getOrNull()
+                }
+                val sourceSubtitle = when (effectiveRgSource) {
+                    ReplayGainSource.PUREBIT_R128_ENGINE -> buildString {
+                        append(if (rgVaultSynced) "Saved in Library & My Vault" else "Saved in Library DB")
+                        if (!analyzedDateLabel.isNullOrBlank()) append(" · $analyzedDateLabel")
+                    }
+                    ReplayGainSource.OPENSUBSONIC_SERVER -> if (rgVaultSynced) {
+                        "Server Metadata · Synced to Vault"
+                    } else {
+                        "OpenSubsonic / Neon Archive Metadata"
+                    }
+                    ReplayGainSource.EMBEDDED_TAG -> if (rgVaultSynced) {
+                        "Audio File Header · Synced to Vault"
+                    } else {
+                        "Read from Audio File Header"
+                    }
+                    ReplayGainSource.NONE -> "Measure lossless EBU R128 loudness & peak offline"
+                }
+
+                DetailsSectionHeader(title = stringResource(R.string.track_details_replaygain_section))
+                Surface(
+                    color = MaterialTheme.colorScheme.background,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, sourcePalette.borderColor),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("track_details_rg_source_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.rg_source_field_label),
+                                style = MonoSpecStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (effectiveRgSource == ReplayGainSource.NONE) {
+                                    "Not Analyzed Yet"
+                                } else {
+                                    effectiveRgSource.displayLabel
+                                },
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = sourcePalette.contentColor
+                            )
+                            Text(
+                                text = sourceSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (current.isOfflineReady && onAnalyzeReplayGain != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                onClick = onAnalyzeReplayGain,
+                                enabled = !isAnalyzingReplayGain,
+                                color = sourcePalette.containerColor,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, sourcePalette.borderColor),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("track_details_run_r128_btn")
+                            ) {
+                                Text(
+                                    text = if (isAnalyzingReplayGain) {
+                                        "Analyzing…"
+                                    } else if (hasEffectiveReplayGain) {
+                                        stringResource(R.string.rg_reanalyze_inline)
+                                    } else {
+                                        stringResource(R.string.rg_run_engine_inline)
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = sourcePalette.contentColor,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
 
                 if (replayGainTiles.isNotEmpty()) {
-                    DetailsSectionHeader(title = stringResource(R.string.track_details_replaygain_section))
                     SelectionContainer {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -937,7 +1059,9 @@ internal fun buildTrackDetailsSummary(
     rgTrackGain: Double? = track.replayGainTrackGainDb,
     rgTrackPeak: Double? = track.replayGainTrackPeak,
     rgAlbumGain: Double? = track.replayGainAlbumGainDb,
-    rgAlbumPeak: Double? = track.replayGainAlbumPeak
+    rgAlbumPeak: Double? = track.replayGainAlbumPeak,
+    rgSource: ReplayGainSource = ReplayGainSource.inferForTrack(track),
+    rgVaultSynced: Boolean = false
 ): String = buildString {
     appendLine("Title: ${track.title}")
     appendLine("Artist: ${track.artist}")
@@ -979,6 +1103,7 @@ internal fun buildTrackDetailsSummary(
             rgAlbumPeak?.let { add("Album Peak ${formatPeakLinear(it)}") }
         }
         if (parts.isNotEmpty()) appendLine("ReplayGain: ${parts.joinToString(" · ")}")
+        appendLine("ReplayGain Source: ${rgSource.displayLabel} (Vault Synced: ${if (rgVaultSynced) "Yes" else "No"})")
     }
     appendLine("Source: $origin")
     if (!serverUrl.isNullOrBlank()) appendLine("Server: ${sanitizeTrackDisplayLocation(serverUrl)}")

@@ -326,6 +326,13 @@ fun VaultRestoreCompleteDialog(
                                 color = ext.hiResGold
                             )
                         }
+                        if (recon.hydratedReplayGainCount > 0) {
+                            Text(
+                                text = "${recon.hydratedReplayGainCount} ReplayGain profile${if (recon.hydratedReplayGainCount == 1) "" else "s"} synced to Library",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ext.hiResGold
+                            )
+                        }
                         if (recon.unmatchedCount > 0) {
                             Text(
                                 text = "${recon.unmatchedCount} missing (shown dimmed until their folders are scanned)",

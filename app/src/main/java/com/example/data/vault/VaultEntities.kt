@@ -7,6 +7,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Relation
+import com.example.audio.ReplayGainSource
 import com.example.data.local.TrackEntity
 
 /**
@@ -54,8 +55,28 @@ data class VaultTrackEntity(
     @ColumnInfo(name = "signature_hash") val signatureHash: String,
     @ColumnInfo(name = "curated_at") val curatedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
-    @ColumnInfo(name = "notes") val notes: String = ""
+    @ColumnInfo(name = "notes") val notes: String = "",
+    @ColumnInfo(name = "rg_track_gain") val replayGainTrackGainDb: Double? = null,
+    @ColumnInfo(name = "rg_track_peak") val replayGainTrackPeak: Double? = null,
+    @ColumnInfo(name = "rg_album_gain") val replayGainAlbumGainDb: Double? = null,
+    @ColumnInfo(name = "rg_album_peak") val replayGainAlbumPeak: Double? = null,
+    @ColumnInfo(name = "rg_source") val replayGainSource: String = ReplayGainSource.NONE.dbValue
 ) {
+    val hasReplayGain: Boolean
+        get() = replayGainTrackGainDb != null ||
+            replayGainTrackPeak != null ||
+            replayGainAlbumGainDb != null ||
+            replayGainAlbumPeak != null
+
+    val replayGainSourceEnum: ReplayGainSource
+        get() = ReplayGainSource.fromDbValue(replayGainSource).let { explicit ->
+            if (explicit != ReplayGainSource.NONE) explicit
+            else if (hasReplayGain) ReplayGainSource.PUREBIT_R128_ENGINE
+            else ReplayGainSource.NONE
+        }
+
+    val isAnalyzedByR128: Boolean
+        get() = replayGainSourceEnum == ReplayGainSource.PUREBIT_R128_ENGINE
     val technicalBadge: String
         get() {
             val parts = mutableListOf(codec.uppercase())
