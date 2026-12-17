@@ -17,6 +17,7 @@ import com.example.MainActivity
 import com.example.PureBitApplication
 import com.example.R
 import com.example.audio.AudioHeaderParser
+import com.example.audio.AudioTagInspector
 import com.example.data.local.DownloadEntity
 import com.example.data.local.DownloadStatus
 import com.example.data.local.TrackEntity
@@ -339,6 +340,12 @@ class OfflineDownloadService : Service() {
                 }
             }
 
+            // Inspect embedded ReplayGain headers from downloaded file into isolated `embedded_rg_*`
+            // slot so Neon Archive `server_rg_*` and `forensics_*` remain 100% preserved.
+            runCatching {
+                extractAndSaveEmbeddedReplayGain(targetFile, track.id, repo)
+            }
+
             repo.markDownloadCompleted(
                 trackId = trackId,
                 localFilePath = targetFile.absolutePath,
@@ -423,5 +430,25 @@ class OfflineDownloadService : Service() {
         const val ACTION_PAUSE = "com.example.action.PAUSE_DOWNLOAD"
         const val ACTION_CANCEL = "com.example.action.CANCEL_DOWNLOAD"
         const val EXTRA_TRACK_ID = "extra_track_id"
+
+        suspend fun extractAndSaveEmbeddedReplayGain(
+            file: File,
+            trackId: String,
+            repo: PureBitRepository
+        ): Boolean {
+            if (!file.exists() || !file.isFile || file.length() <= 0L || trackId.isBlank()) return false
+            val embeddedTags = FileInputStream(file).use { fis ->
+                AudioTagInspector.parseStreamTags(fis)
+            }
+            if (!embeddedTags.hasReplayGain) return false
+            repo.updateEmbeddedReplayGainTags(
+                trackId = trackId,
+                trackGainDb = embeddedTags.replayGainTrackGainDb,
+                trackPeak = embeddedTags.replayGainTrackPeak,
+                albumGainDb = embeddedTags.replayGainAlbumGainDb,
+                albumPeak = embeddedTags.replayGainAlbumPeak
+            )
+            return true
+        }
     }
 }

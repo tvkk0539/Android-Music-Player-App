@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VaultTrackLinkEntity::class,
         PlaybackHistoryEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class PureBitDatabase : RoomDatabase() {
@@ -174,6 +174,66 @@ abstract class PureBitDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive upgrade from v6 → v7.
+         * Adds 12 source-isolated ReplayGain identity columns (`embedded_rg_*`, `server_rg_*`,
+         * `r128_rg_*`) on `tracks` and backfills existing v6 ReplayGain rows into their matching
+         * source slot while preserving 100% of existing tracks, forensics telemetry, and Vault links.
+         */
+        val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `embedded_rg_track_gain` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `embedded_rg_track_peak` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `embedded_rg_album_gain` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `embedded_rg_album_peak` REAL DEFAULT NULL")
+
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `server_rg_track_gain` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `server_rg_track_peak` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `server_rg_album_gain` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `server_rg_album_peak` REAL DEFAULT NULL")
+
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `r128_rg_track_gain` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `r128_rg_track_peak` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `r128_rg_album_gain` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `r128_rg_album_peak` REAL DEFAULT NULL")
+
+                db.execSQL(
+                    """
+                    UPDATE `tracks`
+                    SET `embedded_rg_track_gain` = `rg_track_gain`,
+                        `embedded_rg_track_peak` = `rg_track_peak`,
+                        `embedded_rg_album_gain` = `rg_album_gain`,
+                        `embedded_rg_album_peak` = `rg_album_peak`
+                    WHERE `rg_source` = 'EMBEDDED_TAG'
+                       OR (`rg_source` = 'NONE' AND `source_type` != 'CLOUD'
+                           AND (`rg_track_gain` IS NOT NULL OR `rg_track_peak` IS NOT NULL OR `rg_album_gain` IS NOT NULL OR `rg_album_peak` IS NOT NULL))
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE `tracks`
+                    SET `server_rg_track_gain` = `rg_track_gain`,
+                        `server_rg_track_peak` = `rg_track_peak`,
+                        `server_rg_album_gain` = `rg_album_gain`,
+                        `server_rg_album_peak` = `rg_album_peak`
+                    WHERE `rg_source` = 'OPENSUBSONIC_SERVER'
+                       OR (`rg_source` = 'NONE' AND `source_type` = 'CLOUD'
+                           AND (`rg_track_gain` IS NOT NULL OR `rg_track_peak` IS NOT NULL OR `rg_album_gain` IS NOT NULL OR `rg_album_peak` IS NOT NULL))
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE `tracks`
+                    SET `r128_rg_track_gain` = `rg_track_gain`,
+                        `r128_rg_track_peak` = `rg_track_peak`,
+                        `r128_rg_album_gain` = `rg_album_gain`,
+                        `r128_rg_album_peak` = `rg_album_peak`
+                    WHERE `rg_source` = 'PUREBIT_R128_ENGINE'
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): PureBitDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -181,7 +241,14 @@ abstract class PureBitDatabase : RoomDatabase() {
                     PureBitDatabase::class.java,
                     "purebit_library.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
+                    )
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

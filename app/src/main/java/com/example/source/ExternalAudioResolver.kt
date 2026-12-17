@@ -257,7 +257,20 @@ class ExternalAudioResolver(
                 channels = parsedHeader.channels,
                 fileSizeBytes = fileSize,
                 isLossless = isLossless,
-                isHiRes = isHiRes
+                isHiRes = isHiRes,
+                replayGainTrackGainDb = extractedTags.replayGainTrackGainDb,
+                replayGainTrackPeak = extractedTags.replayGainTrackPeak,
+                replayGainAlbumGainDb = extractedTags.replayGainAlbumGainDb,
+                replayGainAlbumPeak = extractedTags.replayGainAlbumPeak,
+                replayGainSource = if (extractedTags.hasReplayGain) {
+                    com.example.audio.ReplayGainSource.EMBEDDED_TAG.dbValue
+                } else {
+                    com.example.audio.ReplayGainSource.NONE.dbValue
+                },
+                embeddedRgTrackGainDb = extractedTags.replayGainTrackGainDb,
+                embeddedRgTrackPeak = extractedTags.replayGainTrackPeak,
+                embeddedRgAlbumGainDb = extractedTags.replayGainAlbumGainDb,
+                embeddedRgAlbumPeak = extractedTags.replayGainAlbumPeak
             )
             TrackWithDownload(track = transientTrack, download = null)
         }

@@ -225,7 +225,8 @@ class PlaybackHistoryPhase1Test {
                 PureBitDatabase.MIGRATION_2_3,
                 PureBitDatabase.MIGRATION_3_4,
                 PureBitDatabase.MIGRATION_4_5,
-                PureBitDatabase.MIGRATION_5_6
+                PureBitDatabase.MIGRATION_5_6,
+                PureBitDatabase.MIGRATION_6_7
             )
             .allowMainThreadQueries()
             .build()

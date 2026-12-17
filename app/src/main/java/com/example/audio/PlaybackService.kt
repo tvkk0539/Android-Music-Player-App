@@ -171,22 +171,22 @@ class PlaybackService : MediaSessionService() {
                             )
                         }
 
-                        // Opportunistically backfill ReplayGain tags for pre-existing local or offline tracks
+                        // Opportunistically backfill embedded file ReplayGain tags into isolated `embedded_rg_*`
+                        // whenever an offline-ready local or downloaded file has not yet had embedded tags extracted.
                         if (!trackId.isNullOrBlank() &&
                             existingWithDownload != null &&
                             existing != null &&
-                            !existing.hasReplayGain &&
+                            !existing.hasEmbeddedReplayGain &&
                             existingWithDownload.isOfflineReady
                         ) {
                             val tags = AudioTagInspector.inspectTrack(applicationContext, existingWithDownload)
                             if (tags.hasReplayGain) {
-                                app.repository.updateTrackReplayGainTags(
+                                app.repository.updateEmbeddedReplayGainTags(
                                     trackId = trackId,
                                     trackGainDb = tags.replayGainTrackGainDb,
                                     trackPeak = tags.replayGainTrackPeak,
                                     albumGainDb = tags.replayGainAlbumGainDb,
-                                    albumPeak = tags.replayGainAlbumPeak,
-                                    source = ReplayGainSource.EMBEDDED_TAG
+                                    albumPeak = tags.replayGainAlbumPeak
                                 )
                             }
                         }

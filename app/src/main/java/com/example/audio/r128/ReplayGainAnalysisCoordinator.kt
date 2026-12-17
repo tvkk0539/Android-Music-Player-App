@@ -247,6 +247,8 @@ class ReplayGainAnalysisCoordinator(
                 // External ACTION_VIEW files update only live in-memory playback state (never persisted to DBs)
                 updatedItem = item.copy(
                     track = track.copy(
+                        r128RgTrackGainDb = measurement.trackGainDb,
+                        r128RgTrackPeak = measurement.trackPeak,
                         replayGainTrackGainDb = measurement.trackGainDb,
                         replayGainTrackPeak = measurement.trackPeak,
                         replayGainAlbumGainDb = null,

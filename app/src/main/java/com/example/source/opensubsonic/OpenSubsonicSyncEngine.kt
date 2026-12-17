@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.Locale
+import kotlin.math.pow
 
 /**
  * Result emitted after successfully connecting and indexing an OpenSubsonic server.
@@ -258,43 +259,59 @@ object OpenSubsonicTrackMapper {
             if (song.suffix.isNotBlank()) append('.').append(song.suffix)
         }
 
-            val serverHasReplayGain = song.replayGain?.let {
-                it.trackGain != null || it.trackPeak != null || it.albumGain != null || it.albumPeak != null
-            } == true
-            val preserveR128 = prior?.isAnalyzedByR128 == true
-            val preserveLocalFileTags = !serverHasReplayGain &&
-                prior?.replayGainSourceEnum == ReplayGainSource.EMBEDDED_TAG &&
-                prior.hasReplayGain
+        val serverTrackGain = song.replayGain?.trackGain?.takeIf { it.isFinite() }
+            ?: song.neonForensics?.lufs
+                ?.takeIf { it.isFinite() }
+                ?.let { (-18.0 - it).coerceIn(-30.0, 24.0) }
+        val serverTrackPeak = song.replayGain?.trackPeak?.takeIf { it.isFinite() && it > 0.0 }
+            ?: song.neonForensics?.truePeakDbtp
+                ?.takeIf { it.isFinite() }
+                ?.let { 10.0.pow(it / 20.0).coerceIn(0.0001, 2.0) }
+        val serverAlbumGain = song.replayGain?.albumGain?.takeIf { it.isFinite() }
+        val serverAlbumPeak = song.replayGain?.albumPeak?.takeIf { it.isFinite() && it > 0.0 }
+        val serverHasReplayGain = serverTrackGain != null ||
+            serverTrackPeak != null ||
+            serverAlbumGain != null ||
+            serverAlbumPeak != null
 
-            val effectiveRgTrackGain = when {
-                preserveR128 || preserveLocalFileTags -> prior?.replayGainTrackGainDb
-                serverHasReplayGain -> song.replayGain?.trackGain
-                else -> null
-            }
-            val effectiveRgTrackPeak = when {
-                preserveR128 || preserveLocalFileTags -> prior?.replayGainTrackPeak
-                serverHasReplayGain -> song.replayGain?.trackPeak
-                else -> null
-            }
-            val effectiveRgAlbumGain = when {
-                preserveR128 || preserveLocalFileTags -> prior?.replayGainAlbumGainDb
-                serverHasReplayGain -> song.replayGain?.albumGain
-                else -> null
-            }
-            val effectiveRgAlbumPeak = when {
-                preserveR128 || preserveLocalFileTags -> prior?.replayGainAlbumPeak
-                serverHasReplayGain -> song.replayGain?.albumPeak
-                else -> null
-            }
-            val effectiveRgSource = when {
-                preserveR128 -> prior!!.replayGainSource
-                preserveLocalFileTags -> ReplayGainSource.EMBEDDED_TAG.dbValue
-                serverHasReplayGain -> ReplayGainSource.OPENSUBSONIC_SERVER.dbValue
-                else -> ReplayGainSource.NONE.dbValue
-            }
-            val effectiveRgAnalyzedAt = if (preserveR128) prior?.replayGainAnalyzedAt else null
+        val priorEmbedded = prior?.embeddedReplayGainProfile
+        val priorR128 = prior?.r128ReplayGainProfile
+        val preserveR128 = priorR128 != null || prior?.isAnalyzedByR128 == true
+        val preserveLocalFileTags = !serverHasReplayGain && priorEmbedded != null
 
-            return TrackEntity(
+        val effectiveRgTrackGain = when {
+            preserveR128 -> priorR128?.trackGainDb ?: prior?.replayGainTrackGainDb
+            preserveLocalFileTags -> priorEmbedded?.trackGainDb
+            serverHasReplayGain -> serverTrackGain
+            else -> null
+        }
+        val effectiveRgTrackPeak = when {
+            preserveR128 -> priorR128?.trackPeak ?: prior?.replayGainTrackPeak
+            preserveLocalFileTags -> priorEmbedded?.trackPeak
+            serverHasReplayGain -> serverTrackPeak
+            else -> null
+        }
+        val effectiveRgAlbumGain = when {
+            preserveR128 -> priorR128?.albumGainDb ?: prior?.replayGainAlbumGainDb
+            preserveLocalFileTags -> priorEmbedded?.albumGainDb
+            serverHasReplayGain -> serverAlbumGain
+            else -> null
+        }
+        val effectiveRgAlbumPeak = when {
+            preserveR128 -> priorR128?.albumPeak ?: prior?.replayGainAlbumPeak
+            preserveLocalFileTags -> priorEmbedded?.albumPeak
+            serverHasReplayGain -> serverAlbumPeak
+            else -> null
+        }
+        val effectiveRgSource = when {
+            preserveR128 -> ReplayGainSource.PUREBIT_R128_ENGINE.dbValue
+            preserveLocalFileTags -> ReplayGainSource.EMBEDDED_TAG.dbValue
+            serverHasReplayGain -> ReplayGainSource.OPENSUBSONIC_SERVER.dbValue
+            else -> ReplayGainSource.NONE.dbValue
+        }
+        val effectiveRgAnalyzedAt = if (preserveR128) prior?.replayGainAnalyzedAt else null
+
+        return TrackEntity(
             id = trackId,
             sourceId = source.id,
             sourceType = TrackOrigin.CLOUD,
@@ -332,6 +349,18 @@ object OpenSubsonicTrackMapper {
             replayGainAlbumPeak = effectiveRgAlbumPeak,
             replayGainSource = effectiveRgSource,
             replayGainAnalyzedAt = effectiveRgAnalyzedAt,
+            embeddedRgTrackGainDb = priorEmbedded?.trackGainDb,
+            embeddedRgTrackPeak = priorEmbedded?.trackPeak,
+            embeddedRgAlbumGainDb = priorEmbedded?.albumGainDb,
+            embeddedRgAlbumPeak = priorEmbedded?.albumPeak,
+            serverRgTrackGainDb = serverTrackGain,
+            serverRgTrackPeak = serverTrackPeak,
+            serverRgAlbumGainDb = serverAlbumGain,
+            serverRgAlbumPeak = serverAlbumPeak,
+            r128RgTrackGainDb = priorR128?.trackGainDb,
+            r128RgTrackPeak = priorR128?.trackPeak,
+            r128RgAlbumGainDb = priorR128?.albumGainDb,
+            r128RgAlbumPeak = priorR128?.albumPeak,
             forensicsMasteringGrade = song.neonForensics?.masteringGrade?.trim()?.takeIf { it.isNotEmpty() },
             forensicsDrScore = song.neonForensics?.drScore,
             forensicsLufs = song.neonForensics?.lufs,

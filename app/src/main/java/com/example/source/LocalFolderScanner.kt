@@ -288,7 +288,11 @@ class LocalFolderScanner(
                 ReplayGainSource.EMBEDDED_TAG.dbValue
             } else {
                 ReplayGainSource.NONE.dbValue
-            }
+            },
+            embeddedRgTrackGainDb = extractedTags.replayGainTrackGainDb,
+            embeddedRgTrackPeak = extractedTags.replayGainTrackPeak,
+            embeddedRgAlbumGainDb = extractedTags.replayGainAlbumGainDb,
+            embeddedRgAlbumPeak = extractedTags.replayGainAlbumPeak
         )
     }
 
@@ -329,16 +333,31 @@ class LocalFolderScanner(
             prior: TrackEntity?
         ): TrackEntity {
             if (prior == null) return scanned
+            val priorR128 = prior.r128ReplayGainProfile
+            val priorServer = prior.serverReplayGainProfile
+            val scannedEmbedded = scanned.embeddedReplayGainProfile
             val keepPriorReplayGain = prior.isAnalyzedByR128 || (!scanned.hasReplayGain && prior.hasReplayGain)
             return scanned.copy(
                 isFavorite = prior.isFavorite,
                 addedAt = prior.addedAt,
+                embeddedRgTrackGainDb = scannedEmbedded?.trackGainDb,
+                embeddedRgTrackPeak = scannedEmbedded?.trackPeak,
+                embeddedRgAlbumGainDb = scannedEmbedded?.albumGainDb,
+                embeddedRgAlbumPeak = scannedEmbedded?.albumPeak,
+                serverRgTrackGainDb = priorServer?.trackGainDb,
+                serverRgTrackPeak = priorServer?.trackPeak,
+                serverRgAlbumGainDb = priorServer?.albumGainDb,
+                serverRgAlbumPeak = priorServer?.albumPeak,
+                r128RgTrackGainDb = priorR128?.trackGainDb,
+                r128RgTrackPeak = priorR128?.trackPeak,
+                r128RgAlbumGainDb = priorR128?.albumGainDb,
+                r128RgAlbumPeak = priorR128?.albumPeak,
                 replayGainTrackGainDb = if (keepPriorReplayGain) prior.replayGainTrackGainDb else scanned.replayGainTrackGainDb,
                 replayGainTrackPeak = if (keepPriorReplayGain) prior.replayGainTrackPeak else scanned.replayGainTrackPeak,
                 replayGainAlbumGainDb = if (keepPriorReplayGain) prior.replayGainAlbumGainDb else scanned.replayGainAlbumGainDb,
                 replayGainAlbumPeak = if (keepPriorReplayGain) prior.replayGainAlbumPeak else scanned.replayGainAlbumPeak,
                 replayGainSource = if (keepPriorReplayGain) prior.replayGainSource else scanned.replayGainSource,
-                replayGainAnalyzedAt = if (keepPriorReplayGain) prior.replayGainAnalyzedAt else scanned.replayGainAnalyzedAt
+                replayGainAnalyzedAt = prior.replayGainAnalyzedAt ?: scanned.replayGainAnalyzedAt
             )
         }
 

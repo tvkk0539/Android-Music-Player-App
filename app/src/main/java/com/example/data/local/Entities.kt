@@ -7,6 +7,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Relation
+import com.example.audio.ReplayGainProfile
 import com.example.audio.ReplayGainSource
 
 object SourceType {
@@ -92,6 +93,19 @@ data class TrackEntity(
     @ColumnInfo(name = "rg_album_peak") val replayGainAlbumPeak: Double? = null,
     @ColumnInfo(name = "rg_source") val replayGainSource: String = ReplayGainSource.NONE.dbValue,
     @ColumnInfo(name = "rg_analyzed_at") val replayGainAnalyzedAt: Long? = null,
+    // Isolated Three-Identity ReplayGain Slots (purebit_library.db v7)
+    @ColumnInfo(name = "embedded_rg_track_gain") val embeddedRgTrackGainDb: Double? = null,
+    @ColumnInfo(name = "embedded_rg_track_peak") val embeddedRgTrackPeak: Double? = null,
+    @ColumnInfo(name = "embedded_rg_album_gain") val embeddedRgAlbumGainDb: Double? = null,
+    @ColumnInfo(name = "embedded_rg_album_peak") val embeddedRgAlbumPeak: Double? = null,
+    @ColumnInfo(name = "server_rg_track_gain") val serverRgTrackGainDb: Double? = null,
+    @ColumnInfo(name = "server_rg_track_peak") val serverRgTrackPeak: Double? = null,
+    @ColumnInfo(name = "server_rg_album_gain") val serverRgAlbumGainDb: Double? = null,
+    @ColumnInfo(name = "server_rg_album_peak") val serverRgAlbumPeak: Double? = null,
+    @ColumnInfo(name = "r128_rg_track_gain") val r128RgTrackGainDb: Double? = null,
+    @ColumnInfo(name = "r128_rg_track_peak") val r128RgTrackPeak: Double? = null,
+    @ColumnInfo(name = "r128_rg_album_gain") val r128RgAlbumGainDb: Double? = null,
+    @ColumnInfo(name = "r128_rg_album_peak") val r128RgAlbumPeak: Double? = null,
     @ColumnInfo(name = "forensics_mastering_grade") val forensicsMasteringGrade: String? = null,
     @ColumnInfo(name = "forensics_dr_score") val forensicsDrScore: Double? = null,
     @ColumnInfo(name = "forensics_lufs") val forensicsLufs: Double? = null,
@@ -101,17 +115,133 @@ data class TrackEntity(
     @ColumnInfo(name = "forensics_nyquist_khz") val forensicsNyquistKhz: Double? = null,
     @ColumnInfo(name = "forensics_quality_badge") val forensicsQualityBadge: String? = null
 ) {
-    val hasReplayGain: Boolean
+    private val hasLegacyReplayGainFields: Boolean
         get() = replayGainTrackGainDb != null ||
             replayGainTrackPeak != null ||
             replayGainAlbumGainDb != null ||
             replayGainAlbumPeak != null
 
+    private val legacyInferredSource: ReplayGainSource
+        get() {
+            val explicit = ReplayGainSource.fromDbValue(replayGainSource)
+            if (explicit != ReplayGainSource.NONE) return explicit
+            if (!hasLegacyReplayGainFields) return ReplayGainSource.NONE
+            return if (sourceType == TrackOrigin.CLOUD) {
+                ReplayGainSource.OPENSUBSONIC_SERVER
+            } else {
+                ReplayGainSource.EMBEDDED_TAG
+            }
+        }
+
+    val embeddedReplayGainProfile: ReplayGainProfile?
+        get() = when {
+            embeddedRgTrackGainDb != null || embeddedRgTrackPeak != null ||
+                embeddedRgAlbumGainDb != null || embeddedRgAlbumPeak != null ->
+                ReplayGainProfile(
+                    source = ReplayGainSource.EMBEDDED_TAG,
+                    trackGainDb = embeddedRgTrackGainDb,
+                    trackPeak = embeddedRgTrackPeak,
+                    albumGainDb = embeddedRgAlbumGainDb,
+                    albumPeak = embeddedRgAlbumPeak
+                )
+            legacyInferredSource == ReplayGainSource.EMBEDDED_TAG && hasLegacyReplayGainFields ->
+                ReplayGainProfile(
+                    source = ReplayGainSource.EMBEDDED_TAG,
+                    trackGainDb = replayGainTrackGainDb,
+                    trackPeak = replayGainTrackPeak,
+                    albumGainDb = replayGainAlbumGainDb,
+                    albumPeak = replayGainAlbumPeak
+                )
+            else -> null
+        }
+
+    val serverReplayGainProfile: ReplayGainProfile?
+        get() = when {
+            serverRgTrackGainDb != null || serverRgTrackPeak != null ||
+                serverRgAlbumGainDb != null || serverRgAlbumPeak != null ->
+                ReplayGainProfile(
+                    source = ReplayGainSource.OPENSUBSONIC_SERVER,
+                    trackGainDb = serverRgTrackGainDb,
+                    trackPeak = serverRgTrackPeak,
+                    albumGainDb = serverRgAlbumGainDb,
+                    albumPeak = serverRgAlbumPeak
+                )
+            legacyInferredSource == ReplayGainSource.OPENSUBSONIC_SERVER && hasLegacyReplayGainFields ->
+                ReplayGainProfile(
+                    source = ReplayGainSource.OPENSUBSONIC_SERVER,
+                    trackGainDb = replayGainTrackGainDb,
+                    trackPeak = replayGainTrackPeak,
+                    albumGainDb = replayGainAlbumGainDb,
+                    albumPeak = replayGainAlbumPeak
+                )
+            else -> null
+        }
+
+    val r128ReplayGainProfile: ReplayGainProfile?
+        get() = when {
+            r128RgTrackGainDb != null || r128RgTrackPeak != null ||
+                r128RgAlbumGainDb != null || r128RgAlbumPeak != null ->
+                ReplayGainProfile(
+                    source = ReplayGainSource.PUREBIT_R128_ENGINE,
+                    trackGainDb = r128RgTrackGainDb,
+                    trackPeak = r128RgTrackPeak,
+                    albumGainDb = r128RgAlbumGainDb,
+                    albumPeak = r128RgAlbumPeak
+                )
+            legacyInferredSource == ReplayGainSource.PUREBIT_R128_ENGINE && hasLegacyReplayGainFields ->
+                ReplayGainProfile(
+                    source = ReplayGainSource.PUREBIT_R128_ENGINE,
+                    trackGainDb = replayGainTrackGainDb,
+                    trackPeak = replayGainTrackPeak,
+                    albumGainDb = replayGainAlbumGainDb,
+                    albumPeak = replayGainAlbumPeak
+                )
+            else -> null
+        }
+
+    val hasEmbeddedReplayGain: Boolean
+        get() = embeddedReplayGainProfile != null
+
+    val hasServerReplayGain: Boolean
+        get() = serverReplayGainProfile != null
+
+    val hasR128ReplayGain: Boolean
+        get() = r128ReplayGainProfile != null
+
+    val hasReplayGain: Boolean
+        get() = hasLegacyReplayGainFields || hasEmbeddedReplayGain || hasServerReplayGain || hasR128ReplayGain
+
+    val hasAnyReplayGain: Boolean
+        get() = hasReplayGain
+
     val replayGainSourceEnum: ReplayGainSource
         get() = ReplayGainSource.inferForTrack(this)
 
     val isAnalyzedByR128: Boolean
-        get() = ReplayGainSource.fromDbValue(replayGainSource) == ReplayGainSource.PUREBIT_R128_ENGINE
+        get() = hasR128ReplayGain ||
+            ReplayGainSource.fromDbValue(replayGainSource) == ReplayGainSource.PUREBIT_R128_ENGINE
+
+    /**
+     * Resolves the winning ReplayGain profile across the 3 isolated identity slots:
+     * 1. Embedded File Tag always wins whenever present.
+     * 2. On Neon Archive tracks (`hasNeonForensics == true`), obeys [preferLocalR128ForNeon]
+     *    (`false` -> Server before Local R128; `true` -> Local R128 before Server).
+     * 3. On non-Neon tracks (`Navidrome`/`Gonic`/`WebDAV`/`Local`), Local R128 precedes Server.
+     */
+    fun resolveActiveProfile(preferLocalR128ForNeon: Boolean = false): ReplayGainProfile? {
+        embeddedReplayGainProfile?.let { return it }
+        return if (hasNeonForensics && !preferLocalR128ForNeon) {
+            serverReplayGainProfile ?: r128ReplayGainProfile
+        } else {
+            r128ReplayGainProfile ?: serverReplayGainProfile
+        }
+    }
+
+    fun allStoredReplayGainProfiles(): List<ReplayGainProfile> = listOfNotNull(
+        embeddedReplayGainProfile,
+        serverReplayGainProfile,
+        r128ReplayGainProfile
+    )
 
     val hasNeonForensics: Boolean
         get() = !forensicsMasteringGrade.isNullOrBlank() ||

@@ -225,6 +225,28 @@ class PureBitRepository(
         )
     }
 
+    /**
+     * Persists embedded file-header ReplayGain tags (`REPLAYGAIN_*` from FLAC Vorbis, ID3v2 TXXX,
+     * or MP4 `----`) into `embedded_rg_*` without overwriting `server_rg_*` or `r128_rg_*`.
+     */
+    suspend fun updateEmbeddedReplayGainTags(
+        trackId: String,
+        trackGainDb: Double?,
+        trackPeak: Double?,
+        albumGainDb: Double?,
+        albumPeak: Double?
+    ) {
+        if (trackId.isBlank()) return
+        if (trackGainDb == null && trackPeak == null && albumGainDb == null && albumPeak == null) return
+        trackDao.updateEmbeddedReplayGainSlot(
+            trackId = trackId,
+            trackGainDb = trackGainDb,
+            trackPeak = trackPeak,
+            albumGainDb = albumGainDb,
+            albumPeak = albumPeak
+        )
+    }
+
     suspend fun updateTrackReplayGainTags(
         trackId: String,
         trackGainDb: Double?,
@@ -236,23 +258,38 @@ class PureBitRepository(
     ) {
         if (trackId.isBlank()) return
         if (trackGainDb == null && trackPeak == null && albumGainDb == null && albumPeak == null) return
-        val existing = trackDao.getTrackWithDownloadById(trackId)?.track
-        // Never silently overwrite PureBit R128 Engine measurements during passive playback/scan backfill
-        if (existing?.isAnalyzedByR128 == true && source != ReplayGainSource.PUREBIT_R128_ENGINE) return
-        trackDao.updateReplayGainTags(
-            trackId = trackId,
-            trackGainDb = trackGainDb,
-            trackPeak = trackPeak,
-            albumGainDb = albumGainDb,
-            albumPeak = albumPeak,
-            source = source.dbValue,
-            analyzedAtMs = analyzedAtMs
-        )
+        when (source) {
+            ReplayGainSource.EMBEDDED_TAG -> trackDao.updateEmbeddedReplayGainSlot(
+                trackId = trackId,
+                trackGainDb = trackGainDb,
+                trackPeak = trackPeak,
+                albumGainDb = albumGainDb,
+                albumPeak = albumPeak
+            )
+            ReplayGainSource.OPENSUBSONIC_SERVER -> trackDao.updateServerReplayGainSlot(
+                trackId = trackId,
+                trackGainDb = trackGainDb,
+                trackPeak = trackPeak,
+                albumGainDb = albumGainDb,
+                albumPeak = albumPeak
+            )
+            ReplayGainSource.PUREBIT_R128_ENGINE -> {
+                saveEngineReplayGain(
+                    trackId = trackId,
+                    trackGainDb = trackGainDb,
+                    trackPeak = trackPeak,
+                    albumGainDb = albumGainDb,
+                    albumPeak = albumPeak,
+                    analyzedAtMs = analyzedAtMs ?: System.currentTimeMillis()
+                )
+            }
+            ReplayGainSource.NONE -> Unit
+        }
     }
 
     /**
-     * Persists explicit ReplayGain Engine (EBU R128) measurements for [trackId], preventing mixed
-     * provenance by clearing stale non-R128 album tags when saving a single-track analysis.
+     * Persists explicit ReplayGain Engine (EBU R128) measurements into `r128_rg_*` for [trackId],
+     * leaving any existing `embedded_rg_*` and `server_rg_*` identities untouched.
      */
     suspend fun saveEngineReplayGain(
         trackId: String,
@@ -264,18 +301,18 @@ class PureBitRepository(
     ): TrackEntity? {
         if (trackId.isBlank()) return null
         val existing = trackDao.getTrackWithDownloadById(trackId)?.track ?: return null
-        val resolvedTrackGain = trackGainDb ?: if (existing.isAnalyzedByR128) existing.replayGainTrackGainDb else null
-        val resolvedTrackPeak = trackPeak ?: if (existing.isAnalyzedByR128) existing.replayGainTrackPeak else null
-        val resolvedAlbumGain = albumGainDb ?: if (existing.isAnalyzedByR128) existing.replayGainAlbumGainDb else null
-        val resolvedAlbumPeak = albumPeak ?: if (existing.isAnalyzedByR128) existing.replayGainAlbumPeak else null
+        val existingR128 = existing.r128ReplayGainProfile
+        val resolvedTrackGain = trackGainDb ?: existingR128?.trackGainDb
+        val resolvedTrackPeak = trackPeak ?: existingR128?.trackPeak
+        val resolvedAlbumGain = albumGainDb ?: existingR128?.albumGainDb
+        val resolvedAlbumPeak = albumPeak ?: existingR128?.albumPeak
 
-        trackDao.replaceReplayGainTags(
+        trackDao.updateR128ReplayGainSlot(
             trackId = trackId,
             trackGainDb = resolvedTrackGain,
             trackPeak = resolvedTrackPeak,
             albumGainDb = resolvedAlbumGain,
             albumPeak = resolvedAlbumPeak,
-            source = ReplayGainSource.PUREBIT_R128_ENGINE.dbValue,
             analyzedAtMs = analyzedAtMs
         )
         return trackDao.getTrackWithDownloadById(trackId)?.track
@@ -283,7 +320,8 @@ class PureBitRepository(
 
     /**
      * Atomically commits unified EBU R128 Album Gain & Album Peak alongside each track's own
-     * Track Gain & Track Peak inside a single Room transaction.
+     * Track Gain & Track Peak into `r128_rg_*` inside a single Room transaction, preserving
+     * `embedded_rg_*` and `server_rg_*` on every track.
      */
     suspend fun saveAlbumEngineReplayGain(
         albumGainDb: Double,
@@ -295,13 +333,12 @@ class PureBitRepository(
         database.withTransaction {
             for ((trackId, trackGainDb, trackPeak) in trackResults) {
                 if (trackId.isBlank()) continue
-                trackDao.replaceReplayGainTags(
+                trackDao.updateR128ReplayGainSlot(
                     trackId = trackId,
                     trackGainDb = trackGainDb,
                     trackPeak = trackPeak,
                     albumGainDb = albumGainDb,
                     albumPeak = albumPeak,
-                    source = ReplayGainSource.PUREBIT_R128_ENGINE.dbValue,
                     analyzedAtMs = analyzedAtMs
                 )
             }
@@ -316,8 +353,8 @@ class PureBitRepository(
 
     /**
      * Hydrates matched Library tracks inside `purebit_library.db` from curated Vault ReplayGain
-     * records (typically after a Vault backup restore or fresh device scan) inside one transaction.
-     * Preserves `rg_analyzed_at` and leaves all `forensics_*` and metadata columns untouched.
+     * records into the exact source identity slot (`r128_rg_*`, `server_rg_*`, or `embedded_rg_*`)
+     * without clobbering sibling identity slots or Neon Archive `forensics_*` telemetry.
      */
     suspend fun hydrateReplayGainFromVaultBatch(
         items: List<VaultReplayGainHydrationItem>
@@ -328,15 +365,31 @@ class PureBitRepository(
             for (item in items) {
                 if (item.trackId.isBlank()) continue
                 val existing = trackDao.getTrackWithDownloadById(item.trackId)?.track ?: continue
-                trackDao.replaceReplayGainTags(
-                    trackId = item.trackId,
-                    trackGainDb = item.trackGainDb,
-                    trackPeak = item.trackPeak,
-                    albumGainDb = item.albumGainDb,
-                    albumPeak = item.albumPeak,
-                    source = item.source.dbValue,
-                    analyzedAtMs = existing.replayGainAnalyzedAt
-                )
+                when (item.source) {
+                    ReplayGainSource.PUREBIT_R128_ENGINE -> trackDao.updateR128ReplayGainSlot(
+                        trackId = item.trackId,
+                        trackGainDb = item.trackGainDb,
+                        trackPeak = item.trackPeak,
+                        albumGainDb = item.albumGainDb,
+                        albumPeak = item.albumPeak,
+                        analyzedAtMs = existing.replayGainAnalyzedAt
+                    )
+                    ReplayGainSource.OPENSUBSONIC_SERVER -> trackDao.updateServerReplayGainSlot(
+                        trackId = item.trackId,
+                        trackGainDb = item.trackGainDb,
+                        trackPeak = item.trackPeak,
+                        albumGainDb = item.albumGainDb,
+                        albumPeak = item.albumPeak
+                    )
+                    ReplayGainSource.EMBEDDED_TAG -> trackDao.updateEmbeddedReplayGainSlot(
+                        trackId = item.trackId,
+                        trackGainDb = item.trackGainDb,
+                        trackPeak = item.trackPeak,
+                        albumGainDb = item.albumGainDb,
+                        albumPeak = item.albumPeak
+                    )
+                    ReplayGainSource.NONE -> continue
+                }
                 updatedIds.add(item.trackId)
             }
         }

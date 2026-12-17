@@ -89,6 +89,107 @@ interface TrackDao {
     @Query(
         """
         UPDATE tracks
+        SET embedded_rg_track_gain = COALESCE(:trackGainDb, embedded_rg_track_gain),
+            embedded_rg_track_peak = COALESCE(:trackPeak, embedded_rg_track_peak),
+            embedded_rg_album_gain = COALESCE(:albumGainDb, embedded_rg_album_gain),
+            embedded_rg_album_peak = COALESCE(:albumPeak, embedded_rg_album_peak),
+            rg_track_gain = CASE
+                WHEN rg_source IN ('NONE', 'EMBEDDED_TAG') THEN COALESCE(:trackGainDb, rg_track_gain)
+                ELSE rg_track_gain
+            END,
+            rg_track_peak = CASE
+                WHEN rg_source IN ('NONE', 'EMBEDDED_TAG') THEN COALESCE(:trackPeak, rg_track_peak)
+                ELSE rg_track_peak
+            END,
+            rg_album_gain = CASE
+                WHEN rg_source IN ('NONE', 'EMBEDDED_TAG') THEN COALESCE(:albumGainDb, rg_album_gain)
+                ELSE rg_album_gain
+            END,
+            rg_album_peak = CASE
+                WHEN rg_source IN ('NONE', 'EMBEDDED_TAG') THEN COALESCE(:albumPeak, rg_album_peak)
+                ELSE rg_album_peak
+            END,
+            rg_source = CASE
+                WHEN rg_source = 'NONE' THEN 'EMBEDDED_TAG'
+                ELSE rg_source
+            END
+        WHERE id = :trackId
+        """
+    )
+    suspend fun updateEmbeddedReplayGainSlot(
+        trackId: String,
+        trackGainDb: Double?,
+        trackPeak: Double?,
+        albumGainDb: Double?,
+        albumPeak: Double?
+    )
+
+    @Query(
+        """
+        UPDATE tracks
+        SET server_rg_track_gain = COALESCE(:trackGainDb, server_rg_track_gain),
+            server_rg_track_peak = COALESCE(:trackPeak, server_rg_track_peak),
+            server_rg_album_gain = COALESCE(:albumGainDb, server_rg_album_gain),
+            server_rg_album_peak = COALESCE(:albumPeak, server_rg_album_peak),
+            rg_track_gain = CASE
+                WHEN rg_source IN ('NONE', 'OPENSUBSONIC_SERVER') THEN COALESCE(:trackGainDb, rg_track_gain)
+                ELSE rg_track_gain
+            END,
+            rg_track_peak = CASE
+                WHEN rg_source IN ('NONE', 'OPENSUBSONIC_SERVER') THEN COALESCE(:trackPeak, rg_track_peak)
+                ELSE rg_track_peak
+            END,
+            rg_album_gain = CASE
+                WHEN rg_source IN ('NONE', 'OPENSUBSONIC_SERVER') THEN COALESCE(:albumGainDb, rg_album_gain)
+                ELSE rg_album_gain
+            END,
+            rg_album_peak = CASE
+                WHEN rg_source IN ('NONE', 'OPENSUBSONIC_SERVER') THEN COALESCE(:albumPeak, rg_album_peak)
+                ELSE rg_album_peak
+            END,
+            rg_source = CASE
+                WHEN rg_source = 'NONE' THEN 'OPENSUBSONIC_SERVER'
+                ELSE rg_source
+            END
+        WHERE id = :trackId
+        """
+    )
+    suspend fun updateServerReplayGainSlot(
+        trackId: String,
+        trackGainDb: Double?,
+        trackPeak: Double?,
+        albumGainDb: Double?,
+        albumPeak: Double?
+    )
+
+    @Query(
+        """
+        UPDATE tracks
+        SET r128_rg_track_gain = :trackGainDb,
+            r128_rg_track_peak = :trackPeak,
+            r128_rg_album_gain = :albumGainDb,
+            r128_rg_album_peak = :albumPeak,
+            rg_track_gain = :trackGainDb,
+            rg_track_peak = :trackPeak,
+            rg_album_gain = :albumGainDb,
+            rg_album_peak = :albumPeak,
+            rg_source = 'PUREBIT_R128_ENGINE',
+            rg_analyzed_at = :analyzedAtMs
+        WHERE id = :trackId
+        """
+    )
+    suspend fun updateR128ReplayGainSlot(
+        trackId: String,
+        trackGainDb: Double?,
+        trackPeak: Double?,
+        albumGainDb: Double?,
+        albumPeak: Double?,
+        analyzedAtMs: Long?
+    )
+
+    @Query(
+        """
+        UPDATE tracks
         SET rg_track_gain = COALESCE(:trackGainDb, rg_track_gain),
             rg_track_peak = COALESCE(:trackPeak, rg_track_peak),
             rg_album_gain = COALESCE(:albumGainDb, rg_album_gain),

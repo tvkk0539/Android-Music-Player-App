@@ -1,6 +1,6 @@
 # PureBit Multi-Source ReplayGain Identity, Priority Routing & Guarded Analysis — Architecture Blueprint
 
-> **Status:** Draft — Blueprint Locked for Review (0 of 4 Phases Complete)  
+> **Status:** In Progress (1 of 4 Phases Complete)  
 > **Owner:** PureBit Architecture  
 > **Charter:** Governed by root `/AGENTS.md`  
 > **Companion Blueprints:**  
@@ -204,14 +204,14 @@ Before invoking `ReplayGainAnalysisCoordinator`, three-dot triggers and Track De
 ## 4. Phased Implementation Plan (Strictly One Phase at a Time)
 
 ### Phase 1 — Three-Identity Schema (`purebit_library.db` v7), Non-Destructive Migration & Source-Isolated Writers
-- [ ] Extend `TrackEntity` with the 12 isolated ReplayGain columns (`embedded_rg_*`, `server_rg_*`, `r128_rg_*`), slot helpers (`hasEmbeddedReplayGain`, `hasServerReplayGain`, `hasR128ReplayGain`, `hasAnyReplayGain`), and explicit `TrackEntity` priority resolution helper.
-- [ ] Implement `PureBitDatabase.MIGRATION_6_7` (`v6 → v7`) with full SQL backfill from `v6` rows into `embedded_rg_*`, `server_rg_*`, or `r128_rg_*` with zero loss of ReplayGain or `forensics_*` columns.
-- [ ] Update `TrackDao` and `PureBitRepository` with slot-specific writers:
+- [x] Extend `TrackEntity` with the 12 isolated ReplayGain columns (`embedded_rg_*`, `server_rg_*`, `r128_rg_*`), slot helpers (`hasEmbeddedReplayGain`, `hasServerReplayGain`, `hasR128ReplayGain`, `hasAnyReplayGain`), and explicit `TrackEntity` priority resolution helper.
+- [x] Implement `PureBitDatabase.MIGRATION_6_7` (`v6 → v7`) with full SQL backfill from `v6` rows into `embedded_rg_*`, `server_rg_*`, or `r128_rg_*` with zero loss of ReplayGain or `forensics_*` columns.
+- [x] Update `TrackDao` and `PureBitRepository` with slot-specific writers:
   - `updateEmbeddedReplayGainTags(...)` (writes `embedded_rg_*` only)
   - `saveEngineReplayGain(...)` & `saveAlbumEngineReplayGain(...)` (writes `r128_rg_*` + `rg_analyzed_at` only)
   - `hydrateReplayGainFromVaultBatch(...)` (writes into the matching slot for `vaultTrack.replayGainSourceEnum`)
-- [ ] Update `LocalFolderScanner`, `OpenSubsonicTrackMapper` (including optional `neonForensics.lufs` fallback when `song.replayGain == null`), `PlaybackService`, and `OfflineDownloadService` (post-download embedded tag extraction into `embedded_rg_*`) so all 3 writers stay strictly isolated.
-- [ ] Write Robolectric migration & writer isolation tests (`PureBitDatabase MIGRATION_6_7` schema/backfill validation, multi-slot coexistence on downloaded Neon tracks, Navidrome non-interference, and Vault slot hydration).
+- [x] Update `LocalFolderScanner`, `OpenSubsonicTrackMapper` (including optional `neonForensics.lufs` fallback when `song.replayGain == null`), `PlaybackService`, and `OfflineDownloadService` (post-download embedded tag extraction into `embedded_rg_*`) so all 3 writers stay strictly isolated.
+- [x] Write Robolectric migration & writer isolation tests (`PureBitDatabase MIGRATION_6_7` schema/backfill validation, multi-slot coexistence on downloaded Neon tracks, Navidrome non-interference, and Vault slot hydration).
 - **Verification Gate:** `compile_applet` + `./gradlew :app:testDebugUnitTest --tests "com.example.*Migration*" --tests "com.example.ReplayGain*" --tests "com.example.Vault*" --tests "com.example.OpenSubsonic*"` pass.
 
 ### Phase 2 — Neon Archive Priority Setting & Multi-Source Playback Resolution Engine
@@ -244,3 +244,4 @@ Before invoking `ReplayGainAnalysisCoordinator`, three-dot triggers and Track De
 | Date | Phase | Status | Notes |
 | :--- | :--- | :--- | :--- |
 | 2026-12-17 | Blueprint | Drafted | Locked 3-identity schema (`purebit_library.db` v7 preserving lean `vault` v4), strict `Embedded > Neon/Local` priority with Neon-scoped Audio Engine switch (`Navidrome` unaffected), post-download embedded tag extraction, pre-analysis warning dialogs, and side-by-side Track Details attribution across 4 phases |
+| 2026-12-17 | Phase 1 | Complete | Upgraded `PureBitDatabase` `v6 → v7` (`MIGRATION_6_7`), added 12 isolated `embedded_rg_*`/`server_rg_*`/`r128_rg_*` columns and priority resolution helpers on `TrackEntity`, isolated all writers (`LocalFolderScanner`, `ExternalAudioResolver`, `OfflineDownloadService`, `PlaybackService`, `OpenSubsonicTrackMapper` with `neonForensics.lufs` fallback, `PureBitRepository`, `VaultReplayGainHydrator`), and verified cleanly via `ReplayGainMultiSourcePhase1Test` + full regression suite |

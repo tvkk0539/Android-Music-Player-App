@@ -27,60 +27,55 @@ object VaultReplayGainHydrator {
         val vaultSource = vaultTrack.replayGainSourceEnum
         if (vaultSource == ReplayGainSource.NONE) return null
 
-        val localSource = localTrack.replayGainSourceEnum
-        val localHasRg = localTrack.hasReplayGain
-
         // Never downgrade a locally analyzed PureBit R128 Library track with a non-R128 Vault entry.
-        if (localTrack.isAnalyzedByR128 && vaultSource != ReplayGainSource.PUREBIT_R128_ENGINE) {
+        if (localTrack.hasR128ReplayGain && vaultSource != ReplayGainSource.PUREBIT_R128_ENGINE) {
             return null
         }
 
-        val targetSource: ReplayGainSource
+        val targetSlotProfile = when (vaultSource) {
+            ReplayGainSource.PUREBIT_R128_ENGINE -> localTrack.r128ReplayGainProfile
+            ReplayGainSource.OPENSUBSONIC_SERVER -> localTrack.serverReplayGainProfile
+            ReplayGainSource.EMBEDDED_TAG -> localTrack.embeddedReplayGainProfile
+            ReplayGainSource.NONE -> null
+        }
+
         val nextTrackGain: Double?
         val nextTrackPeak: Double?
         val nextAlbumGain: Double?
         val nextAlbumPeak: Double?
 
-        when {
-            !localHasRg || localSource == ReplayGainSource.NONE -> {
-                targetSource = vaultSource
+        when (vaultSource) {
+            ReplayGainSource.PUREBIT_R128_ENGINE -> {
+                nextTrackGain = targetSlotProfile?.trackGainDb ?: vaultTrack.replayGainTrackGainDb
+                nextTrackPeak = targetSlotProfile?.trackPeak ?: vaultTrack.replayGainTrackPeak
+                nextAlbumGain = targetSlotProfile?.albumGainDb ?: vaultTrack.replayGainAlbumGainDb
+                nextAlbumPeak = targetSlotProfile?.albumPeak ?: vaultTrack.replayGainAlbumPeak
+            }
+
+            ReplayGainSource.OPENSUBSONIC_SERVER,
+            ReplayGainSource.EMBEDDED_TAG -> {
+                if (targetSlotProfile != null) return null
                 nextTrackGain = vaultTrack.replayGainTrackGainDb
                 nextTrackPeak = vaultTrack.replayGainTrackPeak
                 nextAlbumGain = vaultTrack.replayGainAlbumGainDb
                 nextAlbumPeak = vaultTrack.replayGainAlbumPeak
             }
 
-            vaultSource == ReplayGainSource.PUREBIT_R128_ENGINE &&
-                localSource != ReplayGainSource.PUREBIT_R128_ENGINE -> {
-                targetSource = ReplayGainSource.PUREBIT_R128_ENGINE
-                nextTrackGain = vaultTrack.replayGainTrackGainDb
-                nextTrackPeak = vaultTrack.replayGainTrackPeak
-                nextAlbumGain = vaultTrack.replayGainAlbumGainDb
-                nextAlbumPeak = vaultTrack.replayGainAlbumPeak
-            }
-
-            vaultSource == ReplayGainSource.PUREBIT_R128_ENGINE &&
-                localSource == ReplayGainSource.PUREBIT_R128_ENGINE -> {
-                targetSource = ReplayGainSource.PUREBIT_R128_ENGINE
-                nextTrackGain = localTrack.replayGainTrackGainDb ?: vaultTrack.replayGainTrackGainDb
-                nextTrackPeak = localTrack.replayGainTrackPeak ?: vaultTrack.replayGainTrackPeak
-                nextAlbumGain = localTrack.replayGainAlbumGainDb ?: vaultTrack.replayGainAlbumGainDb
-                nextAlbumPeak = localTrack.replayGainAlbumPeak ?: vaultTrack.replayGainAlbumPeak
-            }
-
-            else -> return null
+            ReplayGainSource.NONE -> return null
         }
 
         if (nextTrackGain == null && nextTrackPeak == null && nextAlbumGain == null && nextAlbumPeak == null) {
             return null
         }
 
-        val unchanged = localSource == targetSource &&
-            nearlyEqual(localTrack.replayGainTrackGainDb, nextTrackGain) &&
-            nearlyEqual(localTrack.replayGainTrackPeak, nextTrackPeak) &&
-            nearlyEqual(localTrack.replayGainAlbumGainDb, nextAlbumGain) &&
-            nearlyEqual(localTrack.replayGainAlbumPeak, nextAlbumPeak)
-        if (unchanged) return null
+        val slotAlreadyUnchanged = targetSlotProfile != null &&
+            nearlyEqual(targetSlotProfile.trackGainDb, nextTrackGain) &&
+            nearlyEqual(targetSlotProfile.trackPeak, nextTrackPeak) &&
+            nearlyEqual(targetSlotProfile.albumGainDb, nextAlbumGain) &&
+            nearlyEqual(targetSlotProfile.albumPeak, nextAlbumPeak)
+        if (slotAlreadyUnchanged && (vaultSource != ReplayGainSource.PUREBIT_R128_ENGINE || localTrack.replayGainSourceEnum == ReplayGainSource.PUREBIT_R128_ENGINE)) {
+            return null
+        }
 
         return VaultReplayGainHydrationItem(
             trackId = localTrack.id,
@@ -88,7 +83,7 @@ object VaultReplayGainHydrator {
             trackPeak = nextTrackPeak,
             albumGainDb = nextAlbumGain,
             albumPeak = nextAlbumPeak,
-            source = targetSource
+            source = vaultSource
         )
     }
 
