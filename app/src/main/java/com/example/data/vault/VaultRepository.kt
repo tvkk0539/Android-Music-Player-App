@@ -87,6 +87,10 @@ class VaultRepository(context: Context) {
             db().vaultPlaylistDao().observeVaultPlaylistTracks(playlistId)
         }
 
+    val vaultHistoryFlow: Flow<List<VaultHistoryEntryWithTrack>> = dbEpoch.flatMapLatest {
+        db().vaultHistoryDao().observeVaultHistory()
+    }
+
     suspend fun getAllVaultTracksOnce(): List<VaultTrackEntity> = vaultMutex.withLock {
         db().vaultTrackDao().getAllVaultTracksOnce()
     }
@@ -155,6 +159,50 @@ class VaultRepository(context: Context) {
 
     suspend fun toggleVaultFavorite(vaultId: String, currentFavorite: Boolean) = vaultMutex.withLock {
         db().vaultTrackDao().setFavorite(vaultId, !currentFavorite)
+        touchLastModifiedLocked()
+    }
+
+    /**
+     * Resolves the curated `vault_id` matching a local or cloud [TrackEntity] by normalized
+     * signature + duration tolerance (or `null` if that track has not been curated into Vault).
+     */
+    suspend fun findVaultTrackIdForLocalTrack(source: TrackEntity): String? = vaultMutex.withLock {
+        val signature = TrackMetadataNormalizer.computeSignatureHash(source.title, source.artist, source.album)
+        val matches = db().vaultTrackDao().findBySignatureHash(signature)
+        if (matches.isEmpty()) return@withLock null
+        val best = matches.firstOrNull { candidate ->
+            candidate.durationMs == 0L || source.durationMs == 0L ||
+                kotlin.math.abs(candidate.durationMs - source.durationMs) <= 4_000L
+        } ?: matches.first()
+        best.vaultId
+    }
+
+    /**
+     * Records a portable play event in `purebit_vault.db` (`vault_playback_history`),
+     * moving replayed Vault tracks to the top and capping history at 200 distinct entries.
+     */
+    suspend fun recordVaultPlaybackHistory(
+        vaultTrackId: String,
+        deliveryMode: String = VaultDeliveryMode.VAULT,
+        playedAtMs: Long = System.currentTimeMillis()
+    ) = vaultMutex.withLock {
+        val exists = db().vaultTrackDao().getById(vaultTrackId) != null
+        if (!exists) return@withLock
+        db().vaultHistoryDao().recordAndTrim(
+            vaultTrackId = vaultTrackId,
+            playedAt = playedAtMs,
+            deliveryMode = deliveryMode
+        )
+        touchLastModifiedLocked()
+    }
+
+    suspend fun deleteVaultHistoryEntry(vaultTrackId: String) = vaultMutex.withLock {
+        db().vaultHistoryDao().deleteEntry(vaultTrackId)
+        touchLastModifiedLocked()
+    }
+
+    suspend fun clearVaultHistory() = vaultMutex.withLock {
+        db().vaultHistoryDao().clearAll()
         touchLastModifiedLocked()
     }
 

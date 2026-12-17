@@ -6,6 +6,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import androidx.room.Relation
 import com.example.data.local.TrackEntity
 
 /**
@@ -146,3 +147,52 @@ data class VaultStats(
     val playlistCount: Int = 0,
     val favoriteCount: Int = 0
 )
+
+/**
+ * Pure portable delivery category tags stored in [VaultPlaybackHistoryEntity].
+ * Contains ZERO hostnames, URLs, `source_id`s, or device file paths.
+ */
+object VaultDeliveryMode {
+    const val STREAM = "STREAM"
+    const val OFFLINE = "OFFLINE"
+    const val LOCAL = "LOCAL"
+    const val VAULT = "VAULT"
+}
+
+/**
+ * Portable 200-entry playback history stored inside `purebit_vault.db` (v3).
+ *
+ * Strictly linked to curated `vault_tracks(vault_id)` (`ON DELETE CASCADE`) with zero
+ * file paths, URIs, or server identifiers so Vault backups remain 100% device-independent.
+ */
+@Entity(
+    tableName = "vault_playback_history",
+    foreignKeys = [
+        ForeignKey(
+            entity = VaultTrackEntity::class,
+            parentColumns = ["vault_id"],
+            childColumns = ["vault_track_id"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["played_at"])
+    ]
+)
+data class VaultPlaybackHistoryEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "vault_track_id") val vaultTrackId: String,
+    @ColumnInfo(name = "played_at") val playedAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(name = "play_count") val playCount: Int = 1,
+    @ColumnInfo(name = "delivery_mode") val deliveryMode: String = VaultDeliveryMode.VAULT
+)
+
+data class VaultHistoryEntryWithTrack(
+    @Embedded val history: VaultPlaybackHistoryEntity,
+    @Relation(
+        parentColumn = "vault_track_id",
+        entityColumn = "vault_id"
+    )
+    val vaultTrack: VaultTrackEntity
+)
+

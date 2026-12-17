@@ -256,3 +256,46 @@ interface VaultLinkDao {
     }
 }
 
+@Dao
+interface PlaybackHistoryDao {
+
+    @Transaction
+    @Query("SELECT * FROM playback_history ORDER BY played_at DESC, history_key ASC LIMIT :limit")
+    fun observeHistory(limit: Int = MAX_HISTORY_ENTRIES): Flow<List<PlaybackHistoryItem>>
+
+    @Query("SELECT play_count FROM playback_history WHERE history_key = :historyKey LIMIT 1")
+    suspend fun getPlayCount(historyKey: String): Int?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: PlaybackHistoryEntity)
+
+    @Query(
+        """
+        DELETE FROM playback_history
+        WHERE history_key NOT IN (
+            SELECT history_key FROM playback_history
+            ORDER BY played_at DESC, history_key ASC
+            LIMIT :maxEntries
+        )
+        """
+    )
+    suspend fun trimToLimit(maxEntries: Int = MAX_HISTORY_ENTRIES)
+
+    @Transaction
+    suspend fun recordAndTrim(entry: PlaybackHistoryEntity, maxEntries: Int = MAX_HISTORY_ENTRIES) {
+        val priorCount = getPlayCount(entry.historyKey) ?: 0
+        upsert(entry.copy(playCount = priorCount + 1))
+        trimToLimit(maxEntries)
+    }
+
+    @Query("DELETE FROM playback_history WHERE history_key = :historyKey")
+    suspend fun deleteByKey(historyKey: String)
+
+    @Query("DELETE FROM playback_history")
+    suspend fun clearAll()
+
+    companion object {
+        const val MAX_HISTORY_ENTRIES = 200
+    }
+}
+

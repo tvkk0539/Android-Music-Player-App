@@ -299,7 +299,8 @@ object OpenSubsonicTrackMapper {
             forensicsTruePeakDbtp = song.neonForensics?.truePeakDbtp,
             forensicsTranscodeVerdict = song.neonForensics?.transcodeVerdict?.trim()?.takeIf { it.isNotEmpty() },
             forensicsAuthenticityBadge = song.neonForensics?.authenticityBadge?.trim()?.takeIf { it.isNotEmpty() },
-            forensicsNyquistKhz = song.neonForensics?.nyquistKhz
+            forensicsNyquistKhz = song.neonForensics?.nyquistKhz,
+            forensicsQualityBadge = song.neonForensics?.qualityBadge?.trim()?.takeIf { it.isNotEmpty() }
         )
     }
 

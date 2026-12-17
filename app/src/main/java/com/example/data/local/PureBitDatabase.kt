@@ -16,9 +16,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlaylistTrackCrossRef::class,
         PlaybackSessionEntity::class,
         PlaybackQueueItemEntity::class,
-        VaultTrackLinkEntity::class
+        VaultTrackLinkEntity::class,
+        PlaybackHistoryEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class PureBitDatabase : RoomDatabase() {
@@ -28,6 +29,7 @@ abstract class PureBitDatabase : RoomDatabase() {
     abstract fun playlistDao(): PlaylistDao
     abstract fun playbackSessionDao(): PlaybackSessionDao
     abstract fun vaultLinkDao(): VaultLinkDao
+    abstract fun playbackHistoryDao(): PlaybackHistoryDao
 
     companion object {
         @Volatile
@@ -102,6 +104,48 @@ abstract class PureBitDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive upgrade from v4 → v5.
+         * Adds `forensics_quality_badge` to `tracks` and creates the 200-entry `playback_history`
+         * table with zero loss of existing sources, tracks, downloads, playlists, or Vault links.
+         */
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `forensics_quality_badge` TEXT DEFAULT NULL")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `playback_history` (
+                        `history_key` TEXT NOT NULL,
+                        `track_id` TEXT,
+                        `source_id` TEXT NOT NULL,
+                        `source_type` TEXT NOT NULL,
+                        `played_at` INTEGER NOT NULL,
+                        `play_count` INTEGER NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT NOT NULL,
+                        `artwork_path` TEXT,
+                        `codec` TEXT NOT NULL,
+                        `sample_rate_hz` INTEGER NOT NULL,
+                        `bit_depth` INTEGER NOT NULL,
+                        `bitrate_kbps` INTEGER NOT NULL,
+                        `duration_ms` INTEGER NOT NULL,
+                        `is_lossless` INTEGER NOT NULL,
+                        `is_hi_res` INTEGER NOT NULL,
+                        PRIMARY KEY(`history_key`),
+                        FOREIGN KEY(`track_id`) REFERENCES `tracks`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_playback_history_track_id` ON `playback_history` (`track_id`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_playback_history_played_at` ON `playback_history` (`played_at`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): PureBitDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -109,7 +153,7 @@ abstract class PureBitDatabase : RoomDatabase() {
                     PureBitDatabase::class.java,
                     "purebit_library.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

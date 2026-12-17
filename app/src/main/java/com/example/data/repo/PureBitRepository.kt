@@ -7,6 +7,8 @@ import com.example.data.local.DownloadEntity
 import com.example.data.local.DownloadStatus
 import com.example.data.local.DownloadWithTrack
 import com.example.data.local.MediaSourceEntity
+import com.example.data.local.PlaybackHistoryEntity
+import com.example.data.local.PlaybackHistoryItem
 import com.example.data.local.PlaybackSessionEntity
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.PlaylistTrackCrossRef
@@ -34,6 +36,7 @@ class PureBitRepository(
     private val playlistDao = database.playlistDao()
     private val sessionDao = database.playbackSessionDao()
     private val vaultLinkDao = database.vaultLinkDao()
+    private val historyDao = database.playbackHistoryDao()
 
     val settingsFlow: Flow<AudioEngineSettings> = preferences.settingsFlow
     val sourcesFlow: Flow<List<MediaSourceEntity>> = sourceDao.observeAllSources()
@@ -42,6 +45,7 @@ class PureBitRepository(
     val playlistsFlow: Flow<List<PlaylistWithCount>> = playlistDao.observePlaylistsWithCounts()
     val totalTrackCountFlow: Flow<Int> = trackDao.observeTotalTrackCount()
     val vaultLinksFlow: Flow<List<VaultTrackLinkEntity>> = vaultLinkDao.observeAllLinks()
+    val playbackHistoryFlow: Flow<List<PlaybackHistoryItem>> = historyDao.observeHistory()
 
     val albumsFlow: Flow<List<AlbumSummary>> = allTracksFlow.map { tracks ->
         tracks
@@ -326,6 +330,42 @@ class PureBitRepository(
             .associateBy { it.track.id }
         val ordered = queueItems.mapNotNull { trackMap[it.trackId] }
         return session to ordered
+    }
+
+    // Rolling 200-entry Playback History (purebit_library.db v5)
+    suspend fun recordPlaybackHistory(
+        track: TrackEntity,
+        playedAtMs: Long = System.currentTimeMillis()
+    ) {
+        if (track.id.isBlank()) return
+        historyDao.recordAndTrim(
+            PlaybackHistoryEntity(
+                historyKey = track.id,
+                trackId = track.id,
+                sourceId = track.sourceId,
+                sourceType = track.sourceType,
+                playedAt = playedAtMs,
+                title = track.title.ifBlank { "Untitled Track" },
+                artist = track.artist.ifBlank { "Unknown Artist" },
+                album = track.album.ifBlank { "Unknown Album" },
+                artworkPath = track.artworkPath,
+                codec = track.codec,
+                sampleRateHz = track.sampleRateHz,
+                bitDepth = track.bitDepth,
+                bitrateKbps = track.bitrateKbps,
+                durationMs = track.durationMs,
+                isLossless = track.isLossless,
+                isHiRes = track.isHiRes
+            )
+        )
+    }
+
+    suspend fun deleteHistoryEntry(historyKey: String) {
+        historyDao.deleteByKey(historyKey)
+    }
+
+    suspend fun clearPlaybackHistory() {
+        historyDao.clearAll()
     }
 
     // Vault Bridge (device-local link storage inside purebit_library.db)

@@ -22,19 +22,21 @@ import java.util.UUID
         VaultTrackEntity::class,
         VaultPlaylistEntity::class,
         VaultPlaylistTrackCrossRef::class,
-        VaultMetaEntity::class
+        VaultMetaEntity::class,
+        VaultPlaybackHistoryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class PureBitVaultDatabase : RoomDatabase() {
     abstract fun vaultTrackDao(): VaultTrackDao
     abstract fun vaultPlaylistDao(): VaultPlaylistDao
     abstract fun vaultMetaDao(): VaultMetaDao
+    abstract fun vaultHistoryDao(): VaultHistoryDao
 
     companion object {
         const val DB_NAME = "purebit_vault.db"
-        const val SCHEMA_TAG = "purebit_vault_v2"
+        const val SCHEMA_TAG = "purebit_vault_v3"
 
         /**
          * Non-destructive upgrade from v1 → v2.
@@ -44,6 +46,35 @@ abstract class PureBitVaultDatabase : RoomDatabase() {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `vault_tracks` ADD COLUMN `composer` TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "INSERT OR REPLACE INTO `vault_meta` (`key`, `value`) VALUES ('schema_tag', ?)",
+                    arrayOf("purebit_vault_v2")
+                )
+            }
+        }
+
+        /**
+         * Non-destructive upgrade from v2 → v3.
+         * Preserves 100% of curated Vault tracks, playlists, favorites, and restored v1/v2 backup
+         * files while creating the portable `vault_playback_history` table (200-entry rolling cap).
+         */
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `vault_playback_history` (
+                        `vault_track_id` TEXT NOT NULL,
+                        `played_at` INTEGER NOT NULL,
+                        `play_count` INTEGER NOT NULL,
+                        `delivery_mode` TEXT NOT NULL,
+                        PRIMARY KEY(`vault_track_id`),
+                        FOREIGN KEY(`vault_track_id`) REFERENCES `vault_tracks`(`vault_id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_vault_playback_history_played_at` ON `vault_playback_history` (`played_at`)"
+                )
                 db.execSQL(
                     "INSERT OR REPLACE INTO `vault_meta` (`key`, `value`) VALUES ('schema_tag', ?)",
                     arrayOf(SCHEMA_TAG)
@@ -84,7 +115,7 @@ abstract class PureBitVaultDatabase : RoomDatabase() {
                 PureBitVaultDatabase::class.java,
                 DB_NAME
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)

@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RawQuery
+import androidx.room.Transaction
 import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 
@@ -161,3 +162,59 @@ interface VaultMetaDao {
     @RawQuery
     suspend fun checkpoint(query: SupportSQLiteQuery): Int
 }
+
+@Dao
+interface VaultHistoryDao {
+
+    @Transaction
+    @Query("SELECT * FROM vault_playback_history ORDER BY played_at DESC, vault_track_id ASC LIMIT :limit")
+    fun observeVaultHistory(limit: Int = MAX_VAULT_HISTORY_ENTRIES): Flow<List<VaultHistoryEntryWithTrack>>
+
+    @Query("SELECT play_count FROM vault_playback_history WHERE vault_track_id = :vaultTrackId LIMIT 1")
+    suspend fun getPlayCount(vaultTrackId: String): Int?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: VaultPlaybackHistoryEntity)
+
+    @Query(
+        """
+        DELETE FROM vault_playback_history
+        WHERE vault_track_id NOT IN (
+            SELECT vault_track_id FROM vault_playback_history
+            ORDER BY played_at DESC, vault_track_id ASC
+            LIMIT :maxEntries
+        )
+        """
+    )
+    suspend fun trimToLimit(maxEntries: Int = MAX_VAULT_HISTORY_ENTRIES)
+
+    @Transaction
+    suspend fun recordAndTrim(
+        vaultTrackId: String,
+        playedAt: Long,
+        deliveryMode: String,
+        maxEntries: Int = MAX_VAULT_HISTORY_ENTRIES
+    ) {
+        val priorCount = getPlayCount(vaultTrackId) ?: 0
+        upsert(
+            VaultPlaybackHistoryEntity(
+                vaultTrackId = vaultTrackId,
+                playedAt = playedAt,
+                playCount = priorCount + 1,
+                deliveryMode = deliveryMode
+            )
+        )
+        trimToLimit(maxEntries)
+    }
+
+    @Query("DELETE FROM vault_playback_history WHERE vault_track_id = :vaultTrackId")
+    suspend fun deleteEntry(vaultTrackId: String)
+
+    @Query("DELETE FROM vault_playback_history")
+    suspend fun clearAll()
+
+    companion object {
+        const val MAX_VAULT_HISTORY_ENTRIES = 200
+    }
+}
+

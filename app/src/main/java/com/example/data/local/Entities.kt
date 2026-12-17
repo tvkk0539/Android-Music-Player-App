@@ -95,7 +95,8 @@ data class TrackEntity(
     @ColumnInfo(name = "forensics_true_peak_dbtp") val forensicsTruePeakDbtp: Double? = null,
     @ColumnInfo(name = "forensics_transcode_verdict") val forensicsTranscodeVerdict: String? = null,
     @ColumnInfo(name = "forensics_authenticity_badge") val forensicsAuthenticityBadge: String? = null,
-    @ColumnInfo(name = "forensics_nyquist_khz") val forensicsNyquistKhz: Double? = null
+    @ColumnInfo(name = "forensics_nyquist_khz") val forensicsNyquistKhz: Double? = null,
+    @ColumnInfo(name = "forensics_quality_badge") val forensicsQualityBadge: String? = null
 ) {
     val hasReplayGain: Boolean
         get() = replayGainTrackGainDb != null ||
@@ -110,7 +111,8 @@ data class TrackEntity(
             forensicsTruePeakDbtp != null ||
             !forensicsTranscodeVerdict.isNullOrBlank() ||
             !forensicsAuthenticityBadge.isNullOrBlank() ||
-            forensicsNyquistKhz != null
+            forensicsNyquistKhz != null ||
+            !forensicsQualityBadge.isNullOrBlank()
 
     val technicalBadge: String
         get() {
@@ -333,5 +335,58 @@ data class VaultTrackLinkEntity(
     @ColumnInfo(name = "match_reason") val matchReason: String = "",
     @ColumnInfo(name = "is_manual_pin") val isManualPin: Boolean = false,
     @ColumnInfo(name = "linked_at") val linkedAt: Long = System.currentTimeMillis()
+)
+
+/**
+ * Rolling 200-entry playback history stored inside `purebit_library.db` (v5).
+ *
+ * Uses Move-to-Top deduplication keyed by [historyKey] (`track.id`), keeps a nullable
+ * `FOREIGN KEY(track_id) ON DELETE SET NULL` to the live track row, and snapshots core musical
+ * attributes so history stays readable even if a source track is later removed during a rescan.
+ */
+@Entity(
+    tableName = "playback_history",
+    foreignKeys = [
+        ForeignKey(
+            entity = TrackEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["track_id"],
+            onDelete = ForeignKey.SET_NULL
+        )
+    ],
+    indices = [
+        Index(value = ["track_id"]),
+        Index(value = ["played_at"])
+    ]
+)
+data class PlaybackHistoryEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "history_key") val historyKey: String,
+    @ColumnInfo(name = "track_id") val trackId: String? = null,
+    @ColumnInfo(name = "source_id") val sourceId: String = "",
+    @ColumnInfo(name = "source_type") val sourceType: String = "",
+    @ColumnInfo(name = "played_at") val playedAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(name = "play_count") val playCount: Int = 1,
+    @ColumnInfo(name = "title") val title: String,
+    @ColumnInfo(name = "artist") val artist: String,
+    @ColumnInfo(name = "album") val album: String,
+    @ColumnInfo(name = "artwork_path") val artworkPath: String? = null,
+    @ColumnInfo(name = "codec") val codec: String = "AUDIO",
+    @ColumnInfo(name = "sample_rate_hz") val sampleRateHz: Int = 0,
+    @ColumnInfo(name = "bit_depth") val bitDepth: Int = 0,
+    @ColumnInfo(name = "bitrate_kbps") val bitrateKbps: Int = 0,
+    @ColumnInfo(name = "duration_ms") val durationMs: Long = 0L,
+    @ColumnInfo(name = "is_lossless") val isLossless: Boolean = false,
+    @ColumnInfo(name = "is_hi_res") val isHiRes: Boolean = false
+)
+
+data class PlaybackHistoryItem(
+    @Embedded val entry: PlaybackHistoryEntity,
+    @Relation(
+        parentColumn = "track_id",
+        entityColumn = "id",
+        entity = TrackEntity::class
+    )
+    val liveTrack: TrackWithDownload?
 )
 
