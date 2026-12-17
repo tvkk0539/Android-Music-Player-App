@@ -177,15 +177,13 @@ class LocalFolderScanner(
                 ?.takeIf { it.isNotBlank() }?.let { album = it.trim() }
 
             extractedTags = AudioTagInspector.extractFromRetriever(retriever)
-            if (extractedTags.needsBinaryFallback()) {
-                val binaryTags = runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { stream ->
-                        AudioTagInspector.parseStreamTags(stream)
-                    }
-                }.getOrNull()
-                if (binaryTags != null) {
-                    extractedTags = AudioTagInspector.merge(extractedTags, binaryTags)
+            val binaryTags = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    AudioTagInspector.parseStreamTags(stream)
                 }
+            }.getOrNull()
+            if (binaryTags != null) {
+                extractedTags = AudioTagInspector.merge(extractedTags, binaryTags)
             }
 
             if (extractedTags.albumArtist.isNotBlank()) albumArtist = extractedTags.albumArtist
@@ -280,7 +278,11 @@ class LocalFolderScanner(
             fileSizeBytes = fileSize,
             isLossless = isLossless,
             isHiRes = isHiRes,
-            modifiedAt = doc.lastModified()
+            modifiedAt = doc.lastModified(),
+            replayGainTrackGainDb = extractedTags.replayGainTrackGainDb,
+            replayGainTrackPeak = extractedTags.replayGainTrackPeak,
+            replayGainAlbumGainDb = extractedTags.replayGainAlbumGainDb,
+            replayGainAlbumPeak = extractedTags.replayGainAlbumPeak
         )
     }
 

@@ -82,6 +82,15 @@ interface TrackDao {
         isHiRes: Boolean
     )
 
+    @Query("UPDATE tracks SET rg_track_gain = COALESCE(:trackGainDb, rg_track_gain), rg_track_peak = COALESCE(:trackPeak, rg_track_peak), rg_album_gain = COALESCE(:albumGainDb, rg_album_gain), rg_album_peak = COALESCE(:albumPeak, rg_album_peak) WHERE id = :trackId")
+    suspend fun updateReplayGainTags(
+        trackId: String,
+        trackGainDb: Double?,
+        trackPeak: Double?,
+        albumGainDb: Double?,
+        albumPeak: Double?
+    )
+
     @Query("DELETE FROM tracks WHERE source_id = :sourceId AND id NOT IN (:keepIds)")
     suspend fun pruneMissingSourceTracks(sourceId: String, keepIds: List<String>)
 

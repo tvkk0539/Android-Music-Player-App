@@ -44,7 +44,8 @@ data class SignalPathState(
     val negotiatedSampleRateHz: Int = 0,
     val negotiatedBitDepth: Int = 0,
     val availableUsbSampleRates: List<Int> = emptyList(),
-    val diagnosticNote: String = "Connect a USB DAC on Android 14+ for native bit-perfect mixer negotiation."
+    val diagnosticNote: String = "Connect a USB DAC on Android 14+ for native bit-perfect mixer negotiation.",
+    val replayGainDecision: ReplayGainDecision = ReplayGainDecision()
 )
 
 class UsbDacAudioController(context: Context) {
@@ -202,6 +203,12 @@ class UsbDacAudioController(context: Context) {
                 negotiatedSampleRateHz = sampleRateHz,
                 negotiatedBitDepth = if (bitDepth > 0) bitDepth else bitDepthFromEncoding(pcmEncoding)
             )
+        }
+    }
+
+    fun updateReplayGainTelemetry(decision: ReplayGainDecision) {
+        _signalPath.update { current ->
+            if (current.replayGainDecision == decision) current else current.copy(replayGainDecision = decision)
         }
     }
 

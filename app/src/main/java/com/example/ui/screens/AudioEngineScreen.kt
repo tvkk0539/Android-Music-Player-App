@@ -29,27 +29,40 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.audio.BitPerfectStatus
+import com.example.audio.ReplayGainDecision
+import com.example.audio.ReplayGainResolver
 import com.example.audio.SignalPathState
 import com.example.data.prefs.AudioEngineSettings
 import com.example.data.prefs.BufferProfile
+import com.example.data.prefs.ReplayGainMode
 import com.example.ui.PureBitViewModel
 import com.example.ui.theme.LocalPureBitColors
 import com.example.ui.theme.MonoSpecStyle
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Dedicated Audio Engine & USB DAC screen hosted inside `Menu -> Audio Engine`.
@@ -293,6 +306,20 @@ fun AudioEngineScreen(
                 }
             }
 
+            // ReplayGain Normalization (Off / Track / Album / Auto-Smart + Preamp + Peak Protection)
+            item(key = "audio_replaygain_normalization") {
+                ReplayGainNormalizationSection(
+                    mode = settings.replayGainMode,
+                    preampDb = settings.replayGainPreampDb,
+                    preventClipping = settings.replayGainPreventClipping,
+                    isBitPerfectLocked = isBitPerfect,
+                    decision = signalPath.replayGainDecision,
+                    onSelectMode = { viewModel.setReplayGainMode(it) },
+                    onTogglePreventClipping = { viewModel.setReplayGainPreventClipping(it) },
+                    onChangePreampDb = { viewModel.setReplayGainPreampDb(it) }
+                )
+            }
+
             // Strictly Optional OpenSubsonic Server Lyrics Fallback (OFF by default)
             item(key = "audio_opensubsonic_lyrics") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -428,5 +455,279 @@ private fun formatSampleRateKhz(rateHz: Int): String {
         "${khz.toInt()}kHz"
     } else {
         String.format("%.1fkHz", khz)
+    }
+}
+
+@Composable
+internal fun ReplayGainNormalizationSection(
+    mode: ReplayGainMode,
+    preampDb: Float,
+    preventClipping: Boolean,
+    isBitPerfectLocked: Boolean,
+    decision: ReplayGainDecision,
+    onSelectMode: (ReplayGainMode) -> Unit,
+    onTogglePreventClipping: (Boolean) -> Unit,
+    onChangePreampDb: (Float) -> Unit
+) {
+    val ext = LocalPureBitColors.current
+    val preampSliderCd = stringResource(R.string.cd_replaygain_preamp_slider)
+    var sliderPreamp by remember(preampDb) { mutableFloatStateOf(preampDb) }
+
+    val badgeLabel: String
+    val badgeBg: androidx.compose.ui.graphics.Color
+    val badgeFg: androidx.compose.ui.graphics.Color
+    when {
+        decision.isBypassedForBitPerfect || (isBitPerfectLocked && mode != ReplayGainMode.OFF) -> {
+            badgeLabel = "USB BYPASS"
+            badgeBg = ext.hiResGoldContainer
+            badgeFg = ext.hiResGold
+        }
+        decision.isApplied -> {
+            badgeLabel = "ACTIVE · ${ReplayGainResolver.formatDb(decision.appliedGainDb).uppercase()}"
+            badgeBg = ext.verifiedEmeraldContainer
+            badgeFg = ext.verifiedEmerald
+        }
+        mode != ReplayGainMode.OFF -> {
+            badgeLabel = mode.shortLabel
+            badgeBg = MaterialTheme.colorScheme.primaryContainer
+            badgeFg = MaterialTheme.colorScheme.primary
+        }
+        else -> {
+            badgeLabel = "OFF"
+            badgeBg = MaterialTheme.colorScheme.surfaceVariant
+            badgeFg = ext.mutedText
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.audio_replaygain_section),
+                style = MonoSpecStyle,
+                color = ext.mutedText
+            )
+            Surface(
+                color = badgeBg,
+                shape = RoundedCornerShape(999.dp)
+            ) {
+                Text(
+                    text = badgeLabel,
+                    style = MonoSpecStyle,
+                    color = badgeFg,
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .testTag("replaygain_status_badge")
+                )
+            }
+        }
+
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(
+                1.dp,
+                if (decision.isBypassedForBitPerfect) ext.hiResGold.copy(alpha = 0.55f) else ext.hairlineBorder
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("replaygain_settings_card")
+        ) {
+            Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                if (isBitPerfectLocked && mode != ReplayGainMode.OFF) {
+                    Surface(
+                        color = ext.hiResGoldContainer.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, ext.hiResGold.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("replaygain_usb_bypass_banner")
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                            Text(
+                                text = stringResource(R.string.audio_replaygain_usb_bypass_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = ext.hiResGold
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(R.string.audio_replaygain_usb_bypass_note),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                ReplayGainMode.entries.forEach { entry ->
+                    val selected = mode == entry
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .clickable { onSelectMode(entry) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .testTag("replaygain_mode_${entry.name.lowercase()}"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = selected,
+                            onClick = { onSelectMode(entry) }
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = entry.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = entry.shortLabel,
+                                    style = MonoSpecStyle,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else ext.mutedText
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = entry.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    HorizontalDivider(
+                        color = ext.hairlineBorder,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+
+                AudioToggleRow(
+                    title = stringResource(R.string.audio_replaygain_clipping_title),
+                    subtitle = stringResource(R.string.audio_replaygain_clipping_subtitle),
+                    checked = preventClipping,
+                    testTag = "toggle_replaygain_prevent_clipping",
+                    onCheckedChange = onTogglePreventClipping
+                )
+
+                HorizontalDivider(
+                    color = ext.hairlineBorder,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.audio_replaygain_preamp_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(R.string.audio_replaygain_preamp_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (abs(sliderPreamp) >= 0.05f) {
+                                Surface(
+                                    onClick = {
+                                        sliderPreamp = 0.0f
+                                        onChangePreampDb(0.0f)
+                                    },
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, ext.hairlineBorder),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("replaygain_preamp_reset")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.audio_replaygain_preamp_reset),
+                                            style = MonoSpecStyle,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, ext.hairlineBorder)
+                            ) {
+                                Text(
+                                    text = ReplayGainResolver.formatDb(sliderPreamp.toDouble()),
+                                    style = MonoSpecStyle,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        .testTag("replaygain_preamp_readout")
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Slider(
+                        value = sliderPreamp,
+                        onValueChange = { raw ->
+                            val snapped = ((raw * 2f).roundToInt() / 2f).coerceIn(-6.0f, 6.0f)
+                            if (snapped != sliderPreamp) {
+                                sliderPreamp = snapped
+                                onChangePreampDb(snapped)
+                            }
+                        },
+                        valueRange = -6.0f..6.0f,
+                        steps = 23,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = preampSliderCd }
+                            .testTag("replaygain_preamp_slider")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(text = "-6.0 dB", style = MonoSpecStyle, color = ext.mutedText)
+                        Text(text = "0.0 dB", style = MonoSpecStyle, color = ext.mutedText)
+                        Text(text = "+6.0 dB", style = MonoSpecStyle, color = ext.mutedText)
+                    }
+                }
+            }
+        }
     }
 }

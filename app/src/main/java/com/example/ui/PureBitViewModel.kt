@@ -31,6 +31,7 @@ import com.example.data.local.TrackWithDownload
 import com.example.data.prefs.AudioEngineSettings
 import com.example.data.prefs.BufferProfile
 import com.example.data.prefs.LibraryWorkspaceMode
+import com.example.data.prefs.ReplayGainMode
 import com.example.data.vault.StagedVaultBackup
 import com.example.data.vault.VaultHistoryEntryWithTrack
 import com.example.data.vault.VaultPlaylistWithCount
@@ -1057,6 +1058,18 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
                 loadLyricsForTrackInternal(current, forceRefresh = true, allowServerFallbackOverride = true)
             }
         }
+    }
+
+    fun setReplayGainMode(mode: ReplayGainMode) {
+        viewModelScope.launch { repository.setReplayGainMode(mode) }
+    }
+
+    fun setReplayGainPreampDb(preampDb: Float) {
+        viewModelScope.launch { repository.setReplayGainPreampDb(preampDb) }
+    }
+
+    fun setReplayGainPreventClipping(enabled: Boolean) {
+        viewModelScope.launch { repository.setReplayGainPreventClipping(enabled) }
     }
 
     // Crash Reports & Diagnostics

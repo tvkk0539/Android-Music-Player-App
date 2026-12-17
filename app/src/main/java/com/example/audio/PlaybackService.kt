@@ -62,6 +62,7 @@ class PlaybackService : MediaSessionService() {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(settings.floatPcmEnabled)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(app.replayGainAudioProcessor))
                     .build()
             }
         }
@@ -115,11 +116,12 @@ class PlaybackService : MediaSessionService() {
                 serviceScope.launch {
                     runCatching {
                         val latestSettings = app.repository.settingsFlow.first()
-                        val existing = if (!trackId.isNullOrBlank()) {
-                            app.repository.getTrackWithDownload(trackId)?.track
+                        val existingWithDownload = if (!trackId.isNullOrBlank()) {
+                            app.repository.getTrackWithDownload(trackId)
                         } else {
                             null
                         }
+                        val existing = existingWithDownload?.track
                         val displayCodec = if (existing != null && existing.codec != "AUDIO" && codecName == "WAV") {
                             existing.codec.uppercase()
                         } else {
@@ -167,6 +169,25 @@ class PlaybackService : MediaSessionService() {
                                 isLossless = isLossless,
                                 isHiRes = isHiRes
                             )
+                        }
+
+                        // Opportunistically backfill ReplayGain tags for pre-existing local or offline tracks
+                        if (!trackId.isNullOrBlank() &&
+                            existingWithDownload != null &&
+                            existing != null &&
+                            !existing.hasReplayGain &&
+                            existingWithDownload.isOfflineReady
+                        ) {
+                            val tags = AudioTagInspector.inspectTrack(applicationContext, existingWithDownload)
+                            if (tags.hasReplayGain) {
+                                app.repository.updateTrackReplayGainTags(
+                                    trackId = trackId,
+                                    trackGainDb = tags.replayGainTrackGainDb,
+                                    trackPeak = tags.replayGainTrackPeak,
+                                    albumGainDb = tags.replayGainAlbumGainDb,
+                                    albumPeak = tags.replayGainAlbumPeak
+                                )
+                            }
                         }
                     }.onFailure { error ->
                         Log.w("PlaybackService", "Failed to update audio telemetry or track specs", error)

@@ -97,6 +97,57 @@ class AudioTagInspectorTest {
         assertEquals("1979", date2)
     }
 
+    @Test
+    fun parseFlacVorbisComments_extractsReplayGainTags() {
+        val comments = listOf(
+            "REPLAYGAIN_TRACK_GAIN=-7.42 dB",
+            "REPLAYGAIN_TRACK_PEAK=0.988214",
+            "REPLAYGAIN_ALBUM_GAIN=-6.15 dB",
+            "REPLAYGAIN_ALBUM_PEAK=0.999100"
+        )
+        val tags = AudioTagInspector.parseStreamTags(ByteArrayInputStream(buildSyntheticFlac(comments)))
+
+        assertEquals(-7.42, tags.replayGainTrackGainDb!!, 0.0001)
+        assertEquals(0.988214, tags.replayGainTrackPeak!!, 0.000001)
+        assertEquals(-6.15, tags.replayGainAlbumGainDb!!, 0.0001)
+        assertEquals(0.999100, tags.replayGainAlbumPeak!!, 0.000001)
+    }
+
+    @Test
+    fun parseId3v24TxxxFrames_extractsReplayGainTagsAcrossUtf8AndUtf16() {
+        val frames = listOf(
+            buildId3v24TxxxUtf8Frame("replaygain_track_gain", "+2.35 dB"),
+            buildId3v24TxxxUtf8Frame("replaygain_track_peak", "0.742100"),
+            buildId3v24TxxxUtf16LeFrame("REPLAYGAIN_ALBUM_GAIN", "-4.80 dB"),
+            buildId3v24TxxxUtf16LeFrame("REPLAYGAIN_ALBUM_PEAK", "0.951200")
+        )
+        val id3Bytes = buildSyntheticId3v2(majorVersion = 4, frames = frames)
+
+        val tags = AudioTagInspector.parseStreamTags(ByteArrayInputStream(id3Bytes))
+
+        assertEquals(2.35, tags.replayGainTrackGainDb!!, 0.0001)
+        assertEquals(0.7421, tags.replayGainTrackPeak!!, 0.00001)
+        assertEquals(-4.80, tags.replayGainAlbumGainDb!!, 0.0001)
+        assertEquals(0.9512, tags.replayGainAlbumPeak!!, 0.00001)
+    }
+
+    @Test
+    fun parseMp4FreeformAtoms_extractsReplayGainTags() {
+        val ilstPayload = ByteArrayOutputStream().apply {
+            write(buildMp4FreeformAtom("com.apple.iTunes", "replaygain_track_gain", "-5.12 dB"))
+            write(buildMp4FreeformAtom("com.apple.iTunes", "replaygain_track_peak", "0.891250"))
+            write(buildMp4FreeformAtom("com.apple.iTunes", "replaygain_album_gain", "-4.95 dB"))
+            write(buildMp4FreeformAtom("com.apple.iTunes", "replaygain_album_peak", "0.944061"))
+        }.toByteArray()
+
+        val tags = AudioTagInspector.parseStreamTags(ByteArrayInputStream(buildSyntheticMp4WithIlst(ilstPayload)))
+
+        assertEquals(-5.12, tags.replayGainTrackGainDb!!, 0.0001)
+        assertEquals(0.891250, tags.replayGainTrackPeak!!, 0.000001)
+        assertEquals(-4.95, tags.replayGainAlbumGainDb!!, 0.0001)
+        assertEquals(0.944061, tags.replayGainAlbumPeak!!, 0.000001)
+    }
+
     // -------------------------------------------------------------------------
     // Synthetic Container Builders for Deterministic Offline Testing
     // -------------------------------------------------------------------------
@@ -156,6 +207,47 @@ class AudioTagInspectorTest {
         val utf8 = value.toByteArray(Charsets.UTF_8)
         val dataAtom = wrapMp4Atom("data".toByteArray(Charsets.ISO_8859_1), ByteArray(8) + utf8)
         return wrapMp4Atom(atomType, dataAtom)
+    }
+
+    private fun buildId3v24TxxxUtf8Frame(description: String, value: String): ByteArray {
+        val descBytes = description.toByteArray(Charsets.UTF_8)
+        val valBytes = value.toByteArray(Charsets.UTF_8)
+        val payloadSize = 1 + descBytes.size + 1 + valBytes.size
+        val out = ByteArrayOutputStream()
+        out.write("TXXX".toByteArray(Charsets.US_ASCII))
+        out.write(syncSafeBytes(payloadSize))
+        out.write(0)
+        out.write(0)
+        out.write(3) // UTF-8
+        out.write(descBytes)
+        out.write(0)
+        out.write(valBytes)
+        return out.toByteArray()
+    }
+
+    private fun buildId3v24TxxxUtf16LeFrame(description: String, value: String): ByteArray {
+        val bom = byteArrayOf(0xFF.toByte(), 0xFE.toByte())
+        val descBytes = bom + description.toByteArray(Charsets.UTF_16LE)
+        val valBytes = bom + value.toByteArray(Charsets.UTF_16LE)
+        val payloadSize = 1 + descBytes.size + 2 + valBytes.size
+        val out = ByteArrayOutputStream()
+        out.write("TXXX".toByteArray(Charsets.US_ASCII))
+        out.write(syncSafeBytes(payloadSize))
+        out.write(0)
+        out.write(0)
+        out.write(1) // UTF-16 with BOM
+        out.write(descBytes)
+        out.write(0)
+        out.write(0)
+        out.write(valBytes)
+        return out.toByteArray()
+    }
+
+    private fun buildMp4FreeformAtom(mean: String, name: String, value: String): ByteArray {
+        val meanAtom = wrapMp4Atom("mean".toByteArray(Charsets.ISO_8859_1), ByteArray(4) + mean.toByteArray(Charsets.UTF_8))
+        val nameAtom = wrapMp4Atom("name".toByteArray(Charsets.ISO_8859_1), ByteArray(4) + name.toByteArray(Charsets.UTF_8))
+        val dataAtom = wrapMp4Atom("data".toByteArray(Charsets.ISO_8859_1), ByteArray(8) + value.toByteArray(Charsets.UTF_8))
+        return wrapMp4Atom("----".toByteArray(Charsets.ISO_8859_1), meanAtom + nameAtom + dataAtom)
     }
 
     private fun buildMp4BinaryPairAtom(atomType: String, number: Int, total: Int): ByteArray {

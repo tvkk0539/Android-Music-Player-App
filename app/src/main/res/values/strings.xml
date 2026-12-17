@@ -123,6 +123,15 @@
     <string name="audio_wifi_only_title">Wi-Fi Only Offline Downloads</string>
     <string name="audio_wifi_only_subtitle">Prefer Wi-Fi before downloading large 24-bit FLAC/WAV files.</string>
     <string name="audio_hardware_rates_prefix">HARDWARE RATES</string>
+    <string name="audio_replaygain_section">REPLAYGAIN NORMALIZATION</string>
+    <string name="audio_replaygain_clipping_title">Prevent Peak Clipping</string>
+    <string name="audio_replaygain_clipping_subtitle">Automatically caps boost using Track/Album peak tags so lossless transients never clip.</string>
+    <string name="audio_replaygain_preamp_title">ReplayGain Preamp</string>
+    <string name="audio_replaygain_preamp_subtitle">Global loudness offset applied on top of ReplayGain tags (-6.0 dB to +6.0 dB).</string>
+    <string name="audio_replaygain_preamp_reset">Reset</string>
+    <string name="audio_replaygain_usb_bypass_title">Bit-Perfect USB Lock Bypass Active</string>
+    <string name="audio_replaygain_usb_bypass_note">ReplayGain automatically bypasses to 0.0 dB whenever Bit-Perfect USB Lock is engaged.</string>
+    <string name="cd_replaygain_preamp_slider">ReplayGain preamp adjustment slider</string>
     <string name="audio_opensubsonic_lyrics_section">LYRICS &amp; OPENSUBSONIC</string>
     <string name="audio_opensubsonic_lyrics_title">Allow OpenSubsonic Server Lyrics Fallback</string>
     <string name="audio_opensubsonic_lyrics_subtitle">Off by default. Attached, folder sidecar, and embedded lyrics always take priority. When enabled, PureBit checks your server only if no offline lyrics exist.</string>

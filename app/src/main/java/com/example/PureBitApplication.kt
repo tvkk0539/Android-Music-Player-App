@@ -7,6 +7,8 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.audio.PlaybackController
 import com.example.audio.PlaybackHistoryCoordinator
+import com.example.audio.ReplayGainAudioProcessor
+import com.example.audio.ReplayGainResolver
 import com.example.audio.UsbDacAudioController
 import com.example.cloud.GoogleDriveAuthManager
 import com.example.cloud.GoogleDriveVaultClient
@@ -29,6 +31,10 @@ import com.example.source.opensubsonic.OpenSubsonicSyncEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.io.File
@@ -53,6 +59,8 @@ class PureBitApplication : Application(), ImageLoaderFactory {
     lateinit var okHttpClient: OkHttpClient
         private set
     lateinit var usbDacAudioController: UsbDacAudioController
+        private set
+    lateinit var replayGainAudioProcessor: ReplayGainAudioProcessor
         private set
     lateinit var playbackHistoryCoordinator: PlaybackHistoryCoordinator
         private set
@@ -116,6 +124,7 @@ class PureBitApplication : Application(), ImageLoaderFactory {
             .build()
 
         usbDacAudioController = UsbDacAudioController(this)
+        replayGainAudioProcessor = ReplayGainAudioProcessor()
         playbackHistoryCoordinator = PlaybackHistoryCoordinator(
             repository = repository,
             vaultRepository = vaultRepository,
@@ -127,6 +136,34 @@ class PureBitApplication : Application(), ImageLoaderFactory {
             usbDacAudioController = usbDacAudioController,
             onTrackPlaybackStarted = { track -> playbackHistoryCoordinator.onTrackPlaybackStarted(track) }
         )
+
+        // Reactively drive ReplayGainAudioProcessor & Signal Path telemetry from track, queue,
+        // preferences, and live Bit-Perfect USB DAC lock status.
+        appScope.launch {
+            combine(
+                repository.settingsFlow,
+                playbackController.state,
+                usbDacAudioController.signalPath
+                    .map { it.bitPerfectStatus }
+                    .distinctUntilChanged()
+            ) { settings, playback, bitPerfectStatus ->
+                ReplayGainResolver.resolve(
+                    track = playback.currentTrack?.track,
+                    queue = playback.queue.map { it.track },
+                    currentIndex = playback.currentIndex,
+                    shuffleEnabled = playback.shuffleEnabled,
+                    mode = settings.replayGainMode,
+                    preampDb = settings.replayGainPreampDb,
+                    preventClipping = settings.replayGainPreventClipping,
+                    bitPerfectStatus = bitPerfectStatus
+                )
+            }
+                .distinctUntilChanged()
+                .collectLatest { decision ->
+                    replayGainAudioProcessor.setTargetGainMultiplier(decision.linearMultiplier)
+                    usbDacAudioController.updateReplayGainTelemetry(decision)
+                }
+        }
         localFolderScanner = LocalFolderScanner(this, repository)
         webDavClient = WebDavClient(okHttpClient, repository)
         directUrlImporter = DirectUrlImporter(okHttpClient, webDavClient, repository)
@@ -152,6 +189,7 @@ class PureBitApplication : Application(), ImageLoaderFactory {
                 "Output Device" to "${sp.outputDeviceName} (${sp.outputDeviceType})",
                 "USB DAC Connected" to sp.isUsbDacConnected.toString(),
                 "Bit-Perfect Status" to sp.bitPerfectStatus.label,
+                "ReplayGain DSP" to sp.replayGainDecision.signalStageLabel,
                 "Signal Path" to sp.sourceFormatLabel,
                 "Playback Active" to "${pb.isPlaying} (buffering=${pb.isBuffering}, queueSize=${pb.queue.size}, index=${pb.currentIndex})",
                 "Active Track Format" to if (activeTrack != null) {

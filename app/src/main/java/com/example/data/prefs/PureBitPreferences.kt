@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -44,6 +45,38 @@ enum class LibraryWorkspaceMode(val label: String) {
     }
 }
 
+enum class ReplayGainMode(
+    val label: String,
+    val shortLabel: String,
+    val subtitle: String
+) {
+    OFF(
+        label = "Off",
+        shortLabel = "OFF",
+        subtitle = "Zero digital attenuation or boost. Unity 0.0 dB bit-accurate output."
+    ),
+    TRACK(
+        label = "Track Gain",
+        shortLabel = "TRACK",
+        subtitle = "Normalizes every song independently to -18 LUFS reference loudness."
+    ),
+    ALBUM(
+        label = "Album Gain",
+        shortLabel = "ALBUM",
+        subtitle = "Applies shared album offset so quiet interludes and climaxes keep original dynamics."
+    ),
+    AUTO_SMART(
+        label = "Auto-Smart",
+        shortLabel = "AUTO",
+        subtitle = "Album Gain during sequential album playback; Track Gain for shuffled or mixed queues."
+    );
+
+    companion object {
+        fun fromName(name: String?): ReplayGainMode =
+            entries.firstOrNull { it.name == name } ?: OFF
+    }
+}
+
 data class AudioEngineSettings(
     val onboardingCompleted: Boolean = false,
     val bitPerfectUsbEnabled: Boolean = true,
@@ -56,7 +89,10 @@ data class AudioEngineSettings(
     val lastVaultBackupLabel: String = "",
     val googleDriveEmail: String = "",
     val googleDriveDisplayName: String = "",
-    val openSubsonicServerLyricsFallback: Boolean = false
+    val openSubsonicServerLyricsFallback: Boolean = false,
+    val replayGainMode: ReplayGainMode = ReplayGainMode.OFF,
+    val replayGainPreampDb: Float = 0.0f,
+    val replayGainPreventClipping: Boolean = true
 )
 
 class PureBitPreferences(private val context: Context) {
@@ -81,7 +117,10 @@ class PureBitPreferences(private val context: Context) {
             lastVaultBackupLabel = prefs[KEY_LAST_VAULT_BACKUP_LABEL] ?: "",
             googleDriveEmail = prefs[KEY_GDRIVE_EMAIL] ?: "",
             googleDriveDisplayName = prefs[KEY_GDRIVE_NAME] ?: "",
-            openSubsonicServerLyricsFallback = prefs[KEY_OPENSUBSONIC_LYRICS_FALLBACK] ?: false
+            openSubsonicServerLyricsFallback = prefs[KEY_OPENSUBSONIC_LYRICS_FALLBACK] ?: false,
+            replayGainMode = ReplayGainMode.fromName(prefs[KEY_REPLAYGAIN_MODE]),
+            replayGainPreampDb = (prefs[KEY_REPLAYGAIN_PREAMP_DB] ?: 0.0f).coerceIn(-6.0f, 6.0f),
+            replayGainPreventClipping = prefs[KEY_REPLAYGAIN_PREVENT_CLIPPING] ?: true
         )
     }
 
@@ -389,6 +428,19 @@ class PureBitPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setReplayGainMode(mode: ReplayGainMode) {
+        context.pureBitDataStore.edit { it[KEY_REPLAYGAIN_MODE] = mode.name }
+    }
+
+    suspend fun setReplayGainPreampDb(preampDb: Float) {
+        val clamped = if (preampDb.isFinite()) preampDb.coerceIn(-6.0f, 6.0f) else 0.0f
+        context.pureBitDataStore.edit { it[KEY_REPLAYGAIN_PREAMP_DB] = clamped }
+    }
+
+    suspend fun setReplayGainPreventClipping(enabled: Boolean) {
+        context.pureBitDataStore.edit { it[KEY_REPLAYGAIN_PREVENT_CLIPPING] = enabled }
+    }
+
     companion object {
         private const val AUTH_PREFIX = "auth_base_"
         private const val OPENSUBSONIC_PREFIX = "opensubsonic_creds_"
@@ -406,5 +458,8 @@ class PureBitPreferences(private val context: Context) {
         private const val MAX_PENDING_STAR_ENTRIES = 2_000
         private val KEY_OPENSUBSONIC_LYRICS_FALLBACK = booleanPreferencesKey("opensubsonic_server_lyrics_fallback")
         private val KEY_OPENSUBSONIC_PENDING_STARS = stringPreferencesKey("opensubsonic_pending_stars_json")
+        private val KEY_REPLAYGAIN_MODE = stringPreferencesKey("replaygain_mode")
+        private val KEY_REPLAYGAIN_PREAMP_DB = floatPreferencesKey("replaygain_preamp_db")
+        private val KEY_REPLAYGAIN_PREVENT_CLIPPING = booleanPreferencesKey("replaygain_prevent_clipping")
     }
 }

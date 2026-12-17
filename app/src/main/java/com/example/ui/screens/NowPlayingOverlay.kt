@@ -76,6 +76,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -1355,13 +1356,16 @@ fun SignalPathBottomSheet(
         BitPerfectStatus.DISABLED_BY_USER -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -1388,11 +1392,23 @@ fun SignalPathBottomSheet(
                 }
             }
 
+            val replayGainDotColor = when {
+                signalPath.replayGainDecision.isBypassedForBitPerfect -> ext.hiResGold
+                signalPath.replayGainDecision.isApplied -> ext.verifiedEmerald
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+
             SignalStageRow("01 · SOURCE", signalPath.sourceFormatLabel, statusColor)
             SignalStageRow("02 · MEDIA3 DECODER", signalPath.decoderFormatLabel, statusColor)
-            SignalStageRow("03 · ANDROID AUDIO SINK", signalPath.audioTrackFormatLabel, statusColor)
             SignalStageRow(
-                "04 · OUTPUT HARDWARE",
+                stageLabel = "03 · REPLAYGAIN DSP",
+                value = signalPath.replayGainDecision.signalStageLabel,
+                dotColor = replayGainDotColor,
+                modifier = Modifier.testTag("signal_path_replaygain_stage")
+            )
+            SignalStageRow("04 · ANDROID AUDIO SINK", signalPath.audioTrackFormatLabel, statusColor)
+            SignalStageRow(
+                "05 · OUTPUT HARDWARE",
                 "${signalPath.outputDeviceName} (${signalPath.outputDeviceType})",
                 statusColor
             )
@@ -1419,14 +1435,15 @@ fun SignalPathBottomSheet(
 private fun SignalStageRow(
     stageLabel: String,
     value: String,
-    dotColor: androidx.compose.ui.graphics.Color
+    dotColor: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier
 ) {
     val ext = LocalPureBitColors.current
     Surface(
         color = MaterialTheme.colorScheme.background,
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, ext.hairlineBorder),
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),

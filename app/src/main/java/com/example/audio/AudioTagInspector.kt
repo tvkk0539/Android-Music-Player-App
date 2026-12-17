@@ -31,13 +31,23 @@ data class ExtendedAudioTags(
     val releaseDate: String = "",
     val albumArtist: String = "",
     val genre: String = "",
-    val label: String = ""
+    val label: String = "",
+    val replayGainTrackGainDb: Double? = null,
+    val replayGainTrackPeak: Double? = null,
+    val replayGainAlbumGainDb: Double? = null,
+    val replayGainAlbumPeak: Double? = null
 ) {
     val hasExplicitDisc: Boolean
         get() = discNumber > 0
 
+    val hasReplayGain: Boolean
+        get() = replayGainTrackGainDb != null ||
+            replayGainTrackPeak != null ||
+            replayGainAlbumGainDb != null ||
+            replayGainAlbumPeak != null
+
     fun needsBinaryFallback(): Boolean {
-        return composer.isBlank() || discNumber <= 0 || year <= 0
+        return composer.isBlank() || discNumber <= 0 || year <= 0 || !hasReplayGain
     }
 }
 
@@ -106,7 +116,11 @@ object AudioTagInspector {
             releaseDate = mergedReleaseDate,
             albumArtist = primary.albumArtist.ifBlank { fallback.albumArtist },
             genre = primary.genre.ifBlank { fallback.genre },
-            label = primary.label.ifBlank { fallback.label }
+            label = primary.label.ifBlank { fallback.label },
+            replayGainTrackGainDb = primary.replayGainTrackGainDb ?: fallback.replayGainTrackGainDb,
+            replayGainTrackPeak = primary.replayGainTrackPeak ?: fallback.replayGainTrackPeak,
+            replayGainAlbumGainDb = primary.replayGainAlbumGainDb ?: fallback.replayGainAlbumGainDb,
+            replayGainAlbumPeak = primary.replayGainAlbumPeak ?: fallback.replayGainAlbumPeak
         )
     }
 
@@ -250,6 +264,10 @@ object AudioTagInspector {
         var rawDate = ""
         var albumArtist = ""
         var label = ""
+        var rgTrackGain: Double? = null
+        var rgTrackPeak: Double? = null
+        var rgAlbumGain: Double? = null
+        var rgAlbumPeak: Double? = null
 
         for (i in 0 until commentCount) {
             if (bb.remaining() < 4) break
@@ -296,6 +314,10 @@ object AudioTagInspector {
                 "ALBUMARTIST", "ALBUM ARTIST" -> if (albumArtist.isBlank()) albumArtist = value
                 "GENRE" -> genres.add(cleanGenre(value))
                 "LABEL", "ORGANIZATION", "PUBLISHER" -> if (label.isBlank()) label = value
+                "REPLAYGAIN_TRACK_GAIN" -> if (rgTrackGain == null) rgTrackGain = parseReplayGainDb(value)
+                "REPLAYGAIN_TRACK_PEAK" -> if (rgTrackPeak == null) rgTrackPeak = parseReplayGainPeak(value)
+                "REPLAYGAIN_ALBUM_GAIN" -> if (rgAlbumGain == null) rgAlbumGain = parseReplayGainDb(value)
+                "REPLAYGAIN_ALBUM_PEAK" -> if (rgAlbumPeak == null) rgAlbumPeak = parseReplayGainPeak(value)
             }
         }
 
@@ -310,7 +332,11 @@ object AudioTagInspector {
             releaseDate = releaseDate,
             albumArtist = albumArtist,
             genre = genres.filter { it.isNotBlank() }.joinToString(", "),
-            label = label
+            label = label,
+            replayGainTrackGainDb = rgTrackGain,
+            replayGainTrackPeak = rgTrackPeak,
+            replayGainAlbumGainDb = rgAlbumGain,
+            replayGainAlbumPeak = rgAlbumPeak
         )
     }
 
@@ -356,6 +382,10 @@ object AudioTagInspector {
         var albumArtist = ""
         var genre = ""
         var label = ""
+        var rgTrackGain: Double? = null
+        var rgTrackPeak: Double? = null
+        var rgAlbumGain: Double? = null
+        var rgAlbumPeak: Double? = null
 
         val frameHeader = ByteArray(10)
         while (remaining >= 10) {
@@ -375,7 +405,9 @@ object AudioTagInspector {
             val frameFlagsLow = frameHeader[9].toInt() and 0xFF
             if (rawFrameSize <= 0 || rawFrameSize > remaining) break
 
-            val isTarget = frameId in setOf("TCOM", "TPOS", "TRCK", "TDRC", "TYER", "TDOR", "TPE2", "TCON", "TPUB")
+            val isTarget = frameId in setOf(
+                "TCOM", "TPOS", "TRCK", "TDRC", "TYER", "TDOR", "TPE2", "TCON", "TPUB", "TXXX"
+            )
             if (isTarget && rawFrameSize <= MAX_TAG_VALUE_BYTES) {
                 val frameData = ByteArray(rawFrameSize)
                 if (readFully(buffered, frameData, 0, rawFrameSize) != rawFrameSize) {
@@ -383,25 +415,36 @@ object AudioTagInspector {
                     break
                 }
                 val payload = stripId3v24FrameFormatBytes(frameData, majorVersion, frameFlagsLow)
-                val decoded = decodeId3TextFrame(payload)
-                if (decoded.isNotBlank()) {
-                    when (frameId) {
-                        "TCOM" -> if (composer.isBlank()) composer = decoded
-                        "TPOS" -> {
-                            val (d, dt) = parseNumberAndTotal(decoded)
-                            if (d > 0 && discNumber == 0) discNumber = d
-                            if (dt > 0 && discTotal == 0) discTotal = dt
+                if (frameId == "TXXX") {
+                    decodeId3TxxxFrame(payload)?.let { (desc, value) ->
+                        when (desc.lowercase(Locale.US)) {
+                            "replaygain_track_gain" -> if (rgTrackGain == null) rgTrackGain = parseReplayGainDb(value)
+                            "replaygain_track_peak" -> if (rgTrackPeak == null) rgTrackPeak = parseReplayGainPeak(value)
+                            "replaygain_album_gain" -> if (rgAlbumGain == null) rgAlbumGain = parseReplayGainDb(value)
+                            "replaygain_album_peak" -> if (rgAlbumPeak == null) rgAlbumPeak = parseReplayGainPeak(value)
                         }
-                        "TRCK" -> {
-                            val (t, tt) = parseNumberAndTotal(decoded)
-                            if (t > 0 && trackNumber == 0) trackNumber = t
-                            if (tt > 0 && trackTotal == 0) trackTotal = tt
+                    }
+                } else {
+                    val decoded = decodeId3TextFrame(payload)
+                    if (decoded.isNotBlank()) {
+                        when (frameId) {
+                            "TCOM" -> if (composer.isBlank()) composer = decoded
+                            "TPOS" -> {
+                                val (d, dt) = parseNumberAndTotal(decoded)
+                                if (d > 0 && discNumber == 0) discNumber = d
+                                if (dt > 0 && discTotal == 0) discTotal = dt
+                            }
+                            "TRCK" -> {
+                                val (t, tt) = parseNumberAndTotal(decoded)
+                                if (t > 0 && trackNumber == 0) trackNumber = t
+                                if (tt > 0 && trackTotal == 0) trackTotal = tt
+                            }
+                            "TDRC" -> if (rawDate.isBlank()) rawDate = decoded
+                            "TYER", "TDOR" -> if (rawYear.isBlank()) rawYear = decoded
+                            "TPE2" -> if (albumArtist.isBlank()) albumArtist = decoded
+                            "TCON" -> if (genre.isBlank()) genre = cleanGenre(decoded)
+                            "TPUB" -> if (label.isBlank()) label = decoded
                         }
-                        "TDRC" -> if (rawDate.isBlank()) rawDate = decoded
-                        "TYER", "TDOR" -> if (rawYear.isBlank()) rawYear = decoded
-                        "TPE2" -> if (albumArtist.isBlank()) albumArtist = decoded
-                        "TCON" -> if (genre.isBlank()) genre = cleanGenre(decoded)
-                        "TPUB" -> if (label.isBlank()) label = decoded
                     }
                 }
             } else {
@@ -424,7 +467,11 @@ object AudioTagInspector {
             releaseDate = releaseDate,
             albumArtist = albumArtist,
             genre = genre,
-            label = label
+            label = label,
+            replayGainTrackGainDb = rgTrackGain,
+            replayGainTrackPeak = rgTrackPeak,
+            replayGainAlbumGainDb = rgAlbumGain,
+            replayGainAlbumPeak = rgAlbumPeak
         )
 
         // Check for ID3-wrapped FLAC stream after padding
@@ -436,16 +483,62 @@ object AudioTagInspector {
         return id3Tags
     }
 
+    private fun decodeId3TxxxFrame(payload: ByteArray): Pair<String, String>? {
+        if (payload.size <= 2) return null
+        val encoding = payload[0].toInt() and 0xFF
+        val (descBytesEnd, valueStart) = if (encoding == 1 || encoding == 2) {
+            var sep = -1
+            var i = 1
+            while (i + 1 < payload.size) {
+                if (payload[i] == 0.toByte() && payload[i + 1] == 0.toByte()) {
+                    sep = i
+                    break
+                }
+                i += 2
+            }
+            if (sep <= 1) return null
+            sep to (sep + 2)
+        } else {
+            var sep = -1
+            for (i in 1 until payload.size) {
+                if (payload[i] == 0.toByte()) {
+                    sep = i
+                    break
+                }
+            }
+            if (sep <= 1) return null
+            sep to (sep + 1)
+        }
+        if (valueStart >= payload.size) return null
+
+        val desc = decodeEncodedSlice(payload, encoding, 1, descBytesEnd - 1)
+            .trim('\u0000', ' ', '\t')
+        val value = decodeEncodedSlice(payload, encoding, valueStart, payload.size - valueStart)
+            .trim('\u0000', ' ', '\t')
+        if (desc.isBlank() || value.isBlank()) return null
+        return desc to value
+    }
+
+    private fun decodeEncodedSlice(
+        bytes: ByteArray,
+        encoding: Int,
+        offset: Int,
+        length: Int
+    ): String {
+        if (length <= 0) return ""
+        return when (encoding) {
+            0 -> String(bytes, offset, length, Charsets.ISO_8859_1)
+            1 -> decodeUtf16WithBom(bytes, offset, length)
+            2 -> String(bytes, offset, length, Charsets.UTF_16BE)
+            3 -> String(bytes, offset, length, Charsets.UTF_8)
+            else -> String(bytes, offset, length, Charsets.UTF_8)
+        }
+    }
+
     private fun decodeId3TextFrame(payload: ByteArray): String {
         if (payload.size <= 1) return ""
         val encoding = payload[0].toInt() and 0xFF
-        val raw = when (encoding) {
-            0 -> String(payload, 1, payload.size - 1, Charsets.ISO_8859_1)
-            1 -> decodeUtf16WithBom(payload, 1, payload.size - 1)
-            2 -> String(payload, 1, payload.size - 1, Charsets.UTF_16BE)
-            3 -> String(payload, 1, payload.size - 1, Charsets.UTF_8)
-            else -> String(payload, 1, payload.size - 1, Charsets.UTF_8)
-        }
+        val raw = decodeEncodedSlice(payload, encoding, 1, payload.size - 1)
         // ID3v2.4 supports null-separated multi-values (e.g., multiple composers)
         return raw.split('\u0000')
             .map { it.trim() }
@@ -576,56 +669,73 @@ object AudioTagInspector {
         var rawDate = ""
         var albumArtist = ""
         var genre = ""
+        var rgTrackGain: Double? = null
+        var rgTrackPeak: Double? = null
+        var rgAlbumGain: Double? = null
+        var rgAlbumPeak: Double? = null
 
         while (pos + 8 <= ilst.size) {
             val atomSize = ByteBuffer.wrap(ilst, pos, 4).order(ByteOrder.BIG_ENDIAN).int
             if (atomSize < 8 || pos + atomSize > ilst.size) break
             val b0 = ilst[pos + 4].toInt() and 0xFF
             val atomType = String(ilst, pos + 4, 4, Charsets.ISO_8859_1)
-            val dataPayload = findMp4DataAtomPayload(ilst, pos + 8, pos + atomSize)
 
-            if (dataPayload != null) {
-                when {
-                    // ©wrt (Composer)
-                    b0 == 0xA9 && ilst[pos + 5] == 'w'.code.toByte() &&
-                        ilst[pos + 6] == 'r'.code.toByte() && ilst[pos + 7] == 't'.code.toByte() -> {
-                        val text = String(dataPayload, Charsets.UTF_8).trim()
-                        if (text.isNotBlank() && composer.isBlank()) composer = text
+            if (atomType == "----") {
+                val freeform = parseMp4FreeformAtom(ilst, pos + 8, pos + atomSize)
+                if (freeform != null) {
+                    val (name, value) = freeform
+                    when (name.lowercase(Locale.US)) {
+                        "replaygain_track_gain" -> if (rgTrackGain == null) rgTrackGain = parseReplayGainDb(value)
+                        "replaygain_track_peak" -> if (rgTrackPeak == null) rgTrackPeak = parseReplayGainPeak(value)
+                        "replaygain_album_gain" -> if (rgAlbumGain == null) rgAlbumGain = parseReplayGainDb(value)
+                        "replaygain_album_peak" -> if (rgAlbumPeak == null) rgAlbumPeak = parseReplayGainPeak(value)
                     }
-                    // ©day (Release Date / Year)
-                    b0 == 0xA9 && ilst[pos + 5] == 'd'.code.toByte() &&
-                        ilst[pos + 6] == 'a'.code.toByte() && ilst[pos + 7] == 'y'.code.toByte() -> {
-                        val text = String(dataPayload, Charsets.UTF_8).trim()
-                        if (text.isNotBlank() && rawDate.isBlank()) rawDate = text
-                    }
-                    // ©gen (Genre)
-                    b0 == 0xA9 && ilst[pos + 5] == 'g'.code.toByte() &&
-                        ilst[pos + 6] == 'e'.code.toByte() && ilst[pos + 7] == 'n'.code.toByte() -> {
-                        val text = cleanGenre(String(dataPayload, Charsets.UTF_8).trim())
-                        if (text.isNotBlank() && genre.isBlank()) genre = text
-                    }
-                    // aART (Album Artist)
-                    atomType == "aART" -> {
-                        val text = String(dataPayload, Charsets.UTF_8).trim()
-                        if (text.isNotBlank() && albumArtist.isBlank()) albumArtist = text
-                    }
-                    // disk (bytes 2..3 = discNumber, bytes 4..5 = discTotal)
-                    atomType == "disk" && dataPayload.size >= 4 -> {
-                        val bb = ByteBuffer.wrap(dataPayload).order(ByteOrder.BIG_ENDIAN)
-                        bb.short // padding
-                        val d = bb.short.toInt() and 0xFFFF
-                        val dt = if (dataPayload.size >= 6) bb.short.toInt() and 0xFFFF else 0
-                        if (d > 0 && discNumber == 0) discNumber = d
-                        if (dt > 0 && discTotal == 0) discTotal = dt
-                    }
-                    // trkn (bytes 2..3 = trackNumber, bytes 4..5 = trackTotal)
-                    atomType == "trkn" && dataPayload.size >= 4 -> {
-                        val bb = ByteBuffer.wrap(dataPayload).order(ByteOrder.BIG_ENDIAN)
-                        bb.short // padding
-                        val t = bb.short.toInt() and 0xFFFF
-                        val tt = if (dataPayload.size >= 6) bb.short.toInt() and 0xFFFF else 0
-                        if (t > 0 && trackNumber == 0) trackNumber = t
-                        if (tt > 0 && trackTotal == 0) trackTotal = tt
+                }
+            } else {
+                val dataPayload = findMp4DataAtomPayload(ilst, pos + 8, pos + atomSize)
+                if (dataPayload != null) {
+                    when {
+                        // ©wrt (Composer)
+                        b0 == 0xA9 && ilst[pos + 5] == 'w'.code.toByte() &&
+                            ilst[pos + 6] == 'r'.code.toByte() && ilst[pos + 7] == 't'.code.toByte() -> {
+                            val text = String(dataPayload, Charsets.UTF_8).trim()
+                            if (text.isNotBlank() && composer.isBlank()) composer = text
+                        }
+                        // ©day (Release Date / Year)
+                        b0 == 0xA9 && ilst[pos + 5] == 'd'.code.toByte() &&
+                            ilst[pos + 6] == 'a'.code.toByte() && ilst[pos + 7] == 'y'.code.toByte() -> {
+                            val text = String(dataPayload, Charsets.UTF_8).trim()
+                            if (text.isNotBlank() && rawDate.isBlank()) rawDate = text
+                        }
+                        // ©gen (Genre)
+                        b0 == 0xA9 && ilst[pos + 5] == 'g'.code.toByte() &&
+                            ilst[pos + 6] == 'e'.code.toByte() && ilst[pos + 7] == 'n'.code.toByte() -> {
+                            val text = cleanGenre(String(dataPayload, Charsets.UTF_8).trim())
+                            if (text.isNotBlank() && genre.isBlank()) genre = text
+                        }
+                        // aART (Album Artist)
+                        atomType == "aART" -> {
+                            val text = String(dataPayload, Charsets.UTF_8).trim()
+                            if (text.isNotBlank() && albumArtist.isBlank()) albumArtist = text
+                        }
+                        // disk (bytes 2..3 = discNumber, bytes 4..5 = discTotal)
+                        atomType == "disk" && dataPayload.size >= 4 -> {
+                            val bb = ByteBuffer.wrap(dataPayload).order(ByteOrder.BIG_ENDIAN)
+                            bb.short // padding
+                            val d = bb.short.toInt() and 0xFFFF
+                            val dt = if (dataPayload.size >= 6) bb.short.toInt() and 0xFFFF else 0
+                            if (d > 0 && discNumber == 0) discNumber = d
+                            if (dt > 0 && discTotal == 0) discTotal = dt
+                        }
+                        // trkn (bytes 2..3 = trackNumber, bytes 4..5 = trackTotal)
+                        atomType == "trkn" && dataPayload.size >= 4 -> {
+                            val bb = ByteBuffer.wrap(dataPayload).order(ByteOrder.BIG_ENDIAN)
+                            bb.short // padding
+                            val t = bb.short.toInt() and 0xFFFF
+                            val tt = if (dataPayload.size >= 6) bb.short.toInt() and 0xFFFF else 0
+                            if (t > 0 && trackNumber == 0) trackNumber = t
+                            if (tt > 0 && trackTotal == 0) trackTotal = tt
+                        }
                     }
                 }
             }
@@ -642,8 +752,33 @@ object AudioTagInspector {
             year = year,
             releaseDate = releaseDate,
             albumArtist = albumArtist,
-            genre = genre
+            genre = genre,
+            replayGainTrackGainDb = rgTrackGain,
+            replayGainTrackPeak = rgTrackPeak,
+            replayGainAlbumGainDb = rgAlbumGain,
+            replayGainAlbumPeak = rgAlbumPeak
         )
+    }
+
+    private fun parseMp4FreeformAtom(buf: ByteArray, start: Int, end: Int): Pair<String, String>? {
+        var pos = start
+        var name = ""
+        var value = ""
+        while (pos + 8 <= end) {
+            val size = ByteBuffer.wrap(buf, pos, 4).order(ByteOrder.BIG_ENDIAN).int
+            if (size < 8 || pos + size > end) break
+            val type = String(buf, pos + 4, 4, Charsets.ISO_8859_1)
+            when (type) {
+                "name" -> if (size > 12) {
+                    name = String(buf, pos + 12, size - 12, Charsets.UTF_8).trim()
+                }
+                "data" -> if (size > 16) {
+                    value = String(buf, pos + 16, size - 16, Charsets.UTF_8).trim()
+                }
+            }
+            pos += size
+        }
+        return if (name.isNotBlank() && value.isNotBlank()) name to value else null
     }
 
     private fun findMp4DataAtomPayload(buf: ByteArray, start: Int, end: Int): ByteArray? {
@@ -663,6 +798,25 @@ object AudioTagInspector {
     // -------------------------------------------------------------------------
     // Shared Normalization Helpers
     // -------------------------------------------------------------------------
+
+    internal fun parseReplayGainDb(raw: String?): Double? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw.trim()
+            .replace(',', '.')
+            .replace(Regex("""(?i)\s*dB\s*$"""), "")
+            .trim()
+        val parsed = cleaned.toDoubleOrNull() ?: return null
+        if (!parsed.isFinite() || parsed < -60.0 || parsed > 60.0) return null
+        return parsed
+    }
+
+    internal fun parseReplayGainPeak(raw: String?): Double? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw.trim().replace(',', '.').trim()
+        val parsed = cleaned.toDoubleOrNull() ?: return null
+        if (!parsed.isFinite() || parsed <= 0.0 || parsed > 16.0) return null
+        return parsed
+    }
 
     internal fun parseNumberAndTotal(raw: String?): Pair<Int, Int> {
         if (raw.isNullOrBlank()) return 0 to 0

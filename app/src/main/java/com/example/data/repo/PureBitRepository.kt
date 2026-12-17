@@ -21,6 +21,7 @@ import com.example.data.prefs.AudioEngineSettings
 import com.example.data.prefs.BufferProfile
 import com.example.data.prefs.LibraryWorkspaceMode
 import com.example.data.prefs.PureBitPreferences
+import com.example.data.prefs.ReplayGainMode
 import com.example.source.ExternalAudioResolver
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -214,6 +215,24 @@ class PureBitRepository(
         )
     }
 
+    suspend fun updateTrackReplayGainTags(
+        trackId: String,
+        trackGainDb: Double?,
+        trackPeak: Double?,
+        albumGainDb: Double?,
+        albumPeak: Double?
+    ) {
+        if (trackId.isBlank()) return
+        if (trackGainDb == null && trackPeak == null && albumGainDb == null && albumPeak == null) return
+        trackDao.updateReplayGainTags(
+            trackId = trackId,
+            trackGainDb = trackGainDb,
+            trackPeak = trackPeak,
+            albumGainDb = albumGainDb,
+            albumPeak = albumPeak
+        )
+    }
+
     suspend fun deleteTrack(trackId: String) {
         val download = downloadDao.getDownload(trackId)
         download?.localFilePath?.let { path -> runCatching { File(path).delete() } }
@@ -403,4 +422,10 @@ class PureBitRepository(
         preferences.saveGoogleDriveAccount(email, displayName)
     suspend fun clearGoogleDriveAccount() =
         preferences.clearGoogleDriveAccount()
+    suspend fun setReplayGainMode(mode: ReplayGainMode) =
+        preferences.setReplayGainMode(mode)
+    suspend fun setReplayGainPreampDb(preampDb: Float) =
+        preferences.setReplayGainPreampDb(preampDb)
+    suspend fun setReplayGainPreventClipping(enabled: Boolean) =
+        preferences.setReplayGainPreventClipping(enabled)
 }

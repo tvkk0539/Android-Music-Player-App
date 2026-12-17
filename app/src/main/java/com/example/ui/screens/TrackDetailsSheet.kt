@@ -132,6 +132,14 @@ fun TrackDetailsBottomSheet(
     }
     val effectiveDiscTotal = liveTags.discTotal
     val effectiveLabel = liveTags.label
+    val effectiveRgTrackGain = track.replayGainTrackGainDb ?: liveTags.replayGainTrackGainDb
+    val effectiveRgTrackPeak = track.replayGainTrackPeak ?: liveTags.replayGainTrackPeak
+    val effectiveRgAlbumGain = track.replayGainAlbumGainDb ?: liveTags.replayGainAlbumGainDb
+    val effectiveRgAlbumPeak = track.replayGainAlbumPeak ?: liveTags.replayGainAlbumPeak
+    val hasEffectiveReplayGain = effectiveRgTrackGain != null ||
+        effectiveRgTrackPeak != null ||
+        effectiveRgAlbumGain != null ||
+        effectiveRgAlbumPeak != null
 
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
@@ -255,7 +263,11 @@ fun TrackDetailsBottomSheet(
                             channels = channelLabel,
                             origin = originLabel,
                             serverUrl = serverUrlLabel,
-                            path = fileLocationLabel
+                            path = fileLocationLabel,
+                            rgTrackGain = effectiveRgTrackGain,
+                            rgTrackPeak = effectiveRgTrackPeak,
+                            rgAlbumGain = effectiveRgAlbumGain,
+                            rgAlbumPeak = effectiveRgAlbumPeak
                         )
                         clipboard.setText(AnnotatedString(summary))
                         copied = true
@@ -612,13 +624,13 @@ fun TrackDetailsBottomSheet(
                 }
             }
 
-            // Section 3C: Optional ReplayGain Loudness Telemetry (read-only; preserves Bit-Perfect path)
-            if (track.hasReplayGain) {
+            // Section 3C: ReplayGain Loudness Telemetry (OpenSubsonic or Local Binary Tags)
+            if (hasEffectiveReplayGain) {
                 val replayGainTiles = buildList<Pair<String, String>> {
-                    track.replayGainTrackGainDb?.let { add("TRACK GAIN" to formatGainDb(it)) }
-                    track.replayGainTrackPeak?.let { add("TRACK PEAK" to formatPeakLinear(it)) }
-                    track.replayGainAlbumGainDb?.let { add("ALBUM GAIN" to formatGainDb(it)) }
-                    track.replayGainAlbumPeak?.let { add("ALBUM PEAK" to formatPeakLinear(it)) }
+                    effectiveRgTrackGain?.let { add("TRACK GAIN" to formatGainDb(it)) }
+                    effectiveRgTrackPeak?.let { add("TRACK PEAK" to formatPeakLinear(it)) }
+                    effectiveRgAlbumGain?.let { add("ALBUM GAIN" to formatGainDb(it)) }
+                    effectiveRgAlbumPeak?.let { add("ALBUM PEAK" to formatPeakLinear(it)) }
                 }
 
                 if (replayGainTiles.isNotEmpty()) {
@@ -921,7 +933,11 @@ internal fun buildTrackDetailsSummary(
     channels: String,
     origin: String,
     serverUrl: String?,
-    path: String
+    path: String,
+    rgTrackGain: Double? = track.replayGainTrackGainDb,
+    rgTrackPeak: Double? = track.replayGainTrackPeak,
+    rgAlbumGain: Double? = track.replayGainAlbumGainDb,
+    rgAlbumPeak: Double? = track.replayGainAlbumPeak
 ): String = buildString {
     appendLine("Title: ${track.title}")
     appendLine("Artist: ${track.artist}")
@@ -955,12 +971,12 @@ internal fun buildTrackDetailsSummary(
         }
         if (parts.isNotEmpty()) appendLine("Forensics: ${parts.joinToString(" · ")}")
     }
-    if (track.hasReplayGain) {
+    if (rgTrackGain != null || rgTrackPeak != null || rgAlbumGain != null || rgAlbumPeak != null) {
         val parts = buildList {
-            track.replayGainTrackGainDb?.let { add("Track ${formatGainDb(it)}") }
-            track.replayGainTrackPeak?.let { add("Peak ${formatPeakLinear(it)}") }
-            track.replayGainAlbumGainDb?.let { add("Album ${formatGainDb(it)}") }
-            track.replayGainAlbumPeak?.let { add("Album Peak ${formatPeakLinear(it)}") }
+            rgTrackGain?.let { add("Track ${formatGainDb(it)}") }
+            rgTrackPeak?.let { add("Peak ${formatPeakLinear(it)}") }
+            rgAlbumGain?.let { add("Album ${formatGainDb(it)}") }
+            rgAlbumPeak?.let { add("Album Peak ${formatPeakLinear(it)}") }
         }
         if (parts.isNotEmpty()) appendLine("ReplayGain: ${parts.joinToString(" · ")}")
     }
