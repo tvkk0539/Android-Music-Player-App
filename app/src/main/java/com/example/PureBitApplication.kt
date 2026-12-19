@@ -140,6 +140,8 @@ class PureBitApplication : Application(), ImageLoaderFactory {
 
         usbDacAudioController = UsbDacAudioController(this)
         replayGainAudioProcessor = ReplayGainAudioProcessor()
+        openSubsonicClient = OpenSubsonicClient(okHttpClient)
+        openSubsonicSyncEngine = OpenSubsonicSyncEngine(openSubsonicClient, repository)
         playbackHistoryCoordinator = PlaybackHistoryCoordinator(
             repository = repository,
             vaultRepository = vaultRepository,
@@ -149,7 +151,8 @@ class PureBitApplication : Application(), ImageLoaderFactory {
             context = this,
             repository = repository,
             usbDacAudioController = usbDacAudioController,
-            onTrackPlaybackStarted = { track -> playbackHistoryCoordinator.onTrackPlaybackStarted(track) }
+            onTrackPlaybackStarted = { track -> playbackHistoryCoordinator.onTrackPlaybackStarted(track) },
+            openSubsonicSyncEngine = openSubsonicSyncEngine
         )
 
         // Reactively drive ReplayGainAudioProcessor & Signal Path telemetry from track, queue,
@@ -221,8 +224,6 @@ class PureBitApplication : Application(), ImageLoaderFactory {
         downloadManagerController = DownloadManagerController(this, repository)
         googleDriveAuthManager = GoogleDriveAuthManager(this, okHttpClient)
         googleDriveVaultClient = GoogleDriveVaultClient(okHttpClient)
-        openSubsonicClient = OpenSubsonicClient(okHttpClient)
-        openSubsonicSyncEngine = OpenSubsonicSyncEngine(openSubsonicClient, repository)
         offlineLyricsRepository = OfflineLyricsRepository(
             context = this,
             pureBitRepository = repository,

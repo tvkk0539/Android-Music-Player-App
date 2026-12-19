@@ -18,6 +18,7 @@ import com.example.diagnostics.CrashReportManager
 import com.example.source.ExternalAudioResolver
 import com.example.source.opensubsonic.OpenSubsonicAuthSigner
 import com.example.source.opensubsonic.OpenSubsonicDownloadResolver
+import com.example.source.opensubsonic.OpenSubsonicSyncEngine
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,7 +53,8 @@ class PlaybackController(
     private val context: Context,
     private val repository: PureBitRepository,
     val usbDacAudioController: UsbDacAudioController,
-    private val onTrackPlaybackStarted: ((TrackWithDownload) -> Unit)? = null
+    private val onTrackPlaybackStarted: ((TrackWithDownload) -> Unit)? = null,
+    private val openSubsonicSyncEngine: OpenSubsonicSyncEngine? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -72,18 +74,31 @@ class PlaybackController(
     private var seekHoldUntilMs: Long = 0L
     private var pendingPlayRequest: PendingPlayRequest? = null
     private val playbackStartTracker = PlaybackStartTracker()
+    private val scrobbleTracker = ScrobbleThresholdTracker(
+        nowMs = { android.os.SystemClock.elapsedRealtime() }
+    )
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _state.update { it.copy(isPlaying = isPlaying) }
+            val current = _state.value.currentTrack
             if (isPlaying) {
                 startProgressTicker()
-                val current = _state.value.currentTrack
                 val currentIndex = _state.value.currentIndex
                 if (playbackStartTracker.onIsPlayingChanged(current, currentIndex, isPlaying = true) && current != null) {
                     onTrackPlaybackStarted?.invoke(current)
                 }
+                if (current != null && scrobbleTracker.currentTrackId != current.track.id) {
+                    scrobbleTracker.onTrackStarted(
+                        trackId = current.track.id,
+                        durationMs = _state.value.durationMs.takeIf { d -> d > 0L } ?: current.track.durationMs,
+                        isPlaying = true
+                    )
+                } else {
+                    dispatchScrobbleAction(current, scrobbleTracker.onIsPlayingChanged(true))
+                }
             } else {
+                dispatchScrobbleAction(current, scrobbleTracker.onIsPlayingChanged(false))
                 persistCurrentSession()
             }
         }
@@ -91,10 +106,16 @@ class PlaybackController(
         override fun onPlaybackStateChanged(playbackState: Int) {
             val controller = mediaController ?: return
             val now = android.os.SystemClock.elapsedRealtime()
+            val effectiveDuration = controller.duration.takeIf { d -> d > 0L }
+                ?: _state.value.currentTrack?.track?.durationMs
+                ?: 0L
+            if (effectiveDuration > 0L) {
+                scrobbleTracker.onDurationUpdated(effectiveDuration)
+            }
             _state.update {
                 it.copy(
                     isBuffering = playbackState == Player.STATE_BUFFERING,
-                    durationMs = controller.duration.takeIf { d -> d > 0L } ?: it.currentTrack?.track?.durationMs ?: 0L,
+                    durationMs = effectiveDuration,
                     positionMs = if (now < seekHoldUntilMs) it.positionMs else controller.currentPosition.coerceAtLeast(0L),
                     bufferedPositionMs = controller.bufferedPosition.coerceAtLeast(0L),
                     isSeekable = controller.isCurrentMediaItemSeekable
@@ -103,9 +124,21 @@ class PlaybackController(
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val previousTrack = _state.value.currentTrack
+            val controller = mediaController
+            val wasPlaying = controller?.isPlaying == true
+            val incomingId = mediaItem?.mediaId
+            val isRepeat = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+            val isChangingTrack = incomingId != scrobbleTracker.currentTrackId
+            if (previousTrack != null && (isChangingTrack || isRepeat)) {
+                dispatchScrobbleAction(
+                    previousTrack,
+                    scrobbleTracker.onTick(isCurrentlyPlaying = wasPlaying)
+                )
+            }
+
             syncCurrentTrackFromPlayer()
             persistCurrentSession()
-            val controller = mediaController
             val currentItem = _state.value.currentTrack
             val currentIndex = _state.value.currentIndex
             val isPlaybackActive = controller?.let { it.playWhenReady || it.isPlaying } ?: false
@@ -114,6 +147,20 @@ class PlaybackController(
             ) {
                 onTrackPlaybackStarted?.invoke(currentItem)
             }
+
+            val scrobbleDuration = controller?.duration?.takeIf { d -> d > 0L }
+                ?: currentItem?.track?.durationMs
+                ?: 0L
+            val forceReset = isRepeat ||
+                (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED &&
+                    currentItem?.track?.id != scrobbleTracker.currentTrackId)
+            scrobbleTracker.onTrackStarted(
+                trackId = currentItem?.track?.id,
+                durationMs = scrobbleDuration,
+                isPlaying = wasPlaying,
+                forceReset = forceReset
+            )
+
             val t = currentItem?.track
             if (t != null) {
                 CrashReportManager.recordBreadcrumb(
@@ -183,6 +230,11 @@ class PlaybackController(
                             playbackStartTracker.seedActiveTrack(
                                 track = _state.value.currentTrack,
                                 index = _state.value.currentIndex,
+                                isPlaying = controller.isPlaying
+                            )
+                            scrobbleTracker.onTrackStarted(
+                                trackId = _state.value.currentTrack?.track?.id,
+                                durationMs = _state.value.durationMs,
                                 isPlaying = controller.isPlaying
                             )
                             if (controller.isPlaying) {
@@ -263,10 +315,12 @@ class PlaybackController(
     fun skipToPrevious() {
         val controller = mediaController ?: return
         if (controller.currentPosition > 3_500L) {
+            scrobbleTracker.onSeekTo(0L)
             controller.seekTo(0L)
         } else if (controller.hasPreviousMediaItem()) {
             controller.seekToPreviousMediaItem()
         } else {
+            scrobbleTracker.onSeekTo(0L)
             controller.seekTo(0L)
         }
     }
@@ -279,6 +333,7 @@ class PlaybackController(
         } else {
             positionMs.coerceAtLeast(0L)
         }
+        scrobbleTracker.onSeekTo(clamped)
         CrashReportManager.recordBreadcrumb(
             "SEEK",
             "target=${clamped}ms playerDur=${controller.duration}ms seekable=${controller.isCurrentMediaItemSeekable}"
@@ -374,6 +429,12 @@ class PlaybackController(
         if (playbackStartTracker.onQueueApplied(activeTrack, startIndex, autoPlay) && activeTrack != null) {
             onTrackPlaybackStarted?.invoke(activeTrack)
         }
+        scrobbleTracker.onTrackStarted(
+            trackId = activeTrack?.track?.id,
+            durationMs = activeTrack?.track?.durationMs ?: 0L,
+            isPlaying = autoPlay && controller.isPlaying,
+            forceReset = true
+        )
         startProgressTicker()
     }
 
@@ -447,6 +508,10 @@ class PlaybackController(
                 val controller = mediaController
                 if (controller != null) {
                     val now = android.os.SystemClock.elapsedRealtime()
+                    val currentTrack = _state.value.currentTrack
+                    val effectiveDuration = controller.duration.takeIf { d -> d > 0L }
+                        ?: currentTrack?.track?.durationMs
+                        ?: _state.value.durationMs
                     _state.update {
                         it.copy(
                             positionMs = if (now < seekHoldUntilMs) it.positionMs else controller.currentPosition.coerceAtLeast(0L),
@@ -456,8 +521,43 @@ class PlaybackController(
                             isSeekable = controller.isCurrentMediaItemSeekable
                         )
                     }
+                    if (currentTrack != null && scrobbleTracker.currentTrackId != currentTrack.track.id) {
+                        scrobbleTracker.onTrackStarted(
+                            trackId = currentTrack.track.id,
+                            durationMs = effectiveDuration,
+                            isPlaying = controller.isPlaying
+                        )
+                    }
+                    dispatchScrobbleAction(
+                        currentTrack,
+                        scrobbleTracker.onTick(
+                            isCurrentlyPlaying = controller.isPlaying,
+                            durationMs = effectiveDuration
+                        )
+                    )
                 }
                 delay(500L)
+            }
+        }
+    }
+
+    private fun dispatchScrobbleAction(
+        trackWithDownload: TrackWithDownload?,
+        result: ScrobbleTickResult
+    ) {
+        if (!result.hasAction || trackWithDownload == null) return
+        val engine = openSubsonicSyncEngine ?: return
+        val track = trackWithDownload.track
+        if (ExternalAudioResolver.isTransientExternalTrack(track)) return
+        if (!OpenSubsonicDownloadResolver.isOpenSubsonicTrack(track)) return
+
+        scope.launch(Dispatchers.IO) {
+            if (result.sendNowPlaying) {
+                engine.sendNowPlayingIfEnabled(track)
+            }
+            val playedAtMs = result.submitScrobblePlayedAtMs
+            if (playedAtMs != null) {
+                engine.submitTrackScrobbleWithOutbox(track, playedAtMs = playedAtMs)
             }
         }
     }

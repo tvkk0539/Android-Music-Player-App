@@ -261,6 +261,9 @@ fun SourcesScreen(
             onToggleTwoWayStarSync = { enabled ->
                 viewModel.setOpenSubsonicTwoWayStarSync(enabled)
             },
+            onToggleScrobbleSync = { enabled ->
+                viewModel.setOpenSubsonicScrobbleSync(enabled)
+            },
             onImportPlaylist = { playlist ->
                 viewModel.importOpenSubsonicServerPlaylist(playlist)
             }

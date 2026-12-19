@@ -26,9 +26,11 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,6 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -71,6 +75,7 @@ fun OpenSubsonicInspectorSheet(
     onRescanCatalog: () -> Unit,
     onUpdateServerUrl: () -> Unit,
     onToggleTwoWayStarSync: (Boolean) -> Unit,
+    onToggleScrobbleSync: (Boolean) -> Unit,
     onImportPlaylist: (OpenSubsonicPlaylistSummary) -> Unit
 ) {
     val source = state.source ?: return
@@ -269,9 +274,11 @@ fun OpenSubsonicInspectorSheet(
                         InspectorContentBody(
                             inspection = state.inspection,
                             isUpdatingStarSync = state.isUpdatingStarSync,
+                            isUpdatingScrobbleSync = state.isUpdatingScrobbleSync,
                             importingPlaylistIds = state.importingPlaylistIds,
                             importedPlaylistIds = state.importedPlaylistIds,
                             onToggleTwoWayStarSync = onToggleTwoWayStarSync,
+                            onToggleScrobbleSync = onToggleScrobbleSync,
                             onImportPlaylist = onImportPlaylist
                         )
                     }
@@ -340,9 +347,11 @@ fun OpenSubsonicInspectorSheet(
 private fun InspectorContentBody(
     inspection: OpenSubsonicServerInspection,
     isUpdatingStarSync: Boolean,
+    isUpdatingScrobbleSync: Boolean,
     importingPlaylistIds: Set<String>,
     importedPlaylistIds: Set<String>,
     onToggleTwoWayStarSync: (Boolean) -> Unit,
+    onToggleScrobbleSync: (Boolean) -> Unit,
     onImportPlaylist: (OpenSubsonicPlaylistSummary) -> Unit
 ) {
     val ext = LocalPureBitColors.current
@@ -553,6 +562,103 @@ private fun InspectorContentBody(
                         checkedTrackColor = ext.hiResGold
                     ),
                     modifier = Modifier.testTag("inspector_two_way_star_sync_switch")
+                )
+            }
+        }
+    }
+
+    // Opt-In Play History Scrobble Sync Toggle (Default OFF, separate from local Room history)
+    val scrobbleSwitchCd = stringResource(R.string.cd_scrobble_sync_switch)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(R.string.opensubsonic_inspector_scrobble_sync_section),
+            style = MonoSpecStyle,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Surface(
+            color = if (inspection.scrobbleSyncEnabled) {
+                ext.hiResGold.copy(alpha = 0.10f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f)
+            },
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(
+                1.dp,
+                if (inspection.scrobbleSyncEnabled) {
+                    ext.hiResGold.copy(alpha = 0.45f)
+                } else {
+                    ext.hairlineBorder
+                }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("inspector_scrobble_sync_card")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = if (inspection.scrobbleSyncEnabled) {
+                        Icons.Filled.History
+                    } else {
+                        Icons.Outlined.History
+                    },
+                    contentDescription = null,
+                    tint = if (inspection.scrobbleSyncEnabled) {
+                        ext.hiResGold
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(22.dp)
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.opensubsonic_inspector_scrobble_sync_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.opensubsonic_inspector_scrobble_sync_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (inspection.pendingScrobbleOutboxCount > 0) {
+                        Surface(
+                            color = ext.hiResGoldContainer,
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(0.75.dp, ext.hiResGold.copy(alpha = 0.50f)),
+                            modifier = Modifier.testTag("inspector_scrobble_pending_badge")
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.opensubsonic_inspector_scrobble_sync_pending,
+                                    inspection.pendingScrobbleOutboxCount
+                                ),
+                                style = MonoSpecStyle,
+                                color = ext.hiResGold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Switch(
+                    checked = inspection.scrobbleSyncEnabled,
+                    onCheckedChange = onToggleScrobbleSync,
+                    enabled = !isUpdatingScrobbleSync,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.background,
+                        checkedTrackColor = ext.hiResGold
+                    ),
+                    modifier = Modifier
+                        .semantics { contentDescription = scrobbleSwitchCd }
+                        .testTag("switch_scrobble_sync")
                 )
             }
         }

@@ -35,6 +35,8 @@ data class OpenSubsonicServerInspection(
     val discoveryUrl: String = "",
     val twoWayStarSyncEnabled: Boolean = false,
     val pendingStarOutboxCount: Int = 0,
+    val scrobbleSyncEnabled: Boolean = false,
+    val pendingScrobbleOutboxCount: Int = 0,
     val indexedTrackCount: Int,
     val indexedAlbumCount: Int,
     val indexedArtistCount: Int,
@@ -569,8 +571,13 @@ class OpenSubsonicSyncEngine(
         runCatching {
             val credentials = resolveCredentials(source, explicitCredentials)
 
-            // Step A: Replay any queued offline star/unstar operations BEFORE pulling catalog updates
+            // Step A: Replay any queued offline star/unstar & scrobble operations BEFORE pulling catalog updates
             val replayResult = replayPendingStars(
+                source = source,
+                credentials = credentials,
+                onProgress = onProgress
+            )
+            replayPendingScrobbles(
                 source = source,
                 credentials = credentials,
                 onProgress = onProgress
@@ -674,6 +681,7 @@ class OpenSubsonicSyncEngine(
             }
 
             val pendingOutboxCount = repository.preferences.getPendingOpenSubsonicStarCount(source.id)
+            val pendingScrobbleCount = repository.preferences.getPendingOpenSubsonicScrobbleCount(source.id)
 
             OpenSubsonicServerInspection(
                 source = source,
@@ -682,6 +690,8 @@ class OpenSubsonicSyncEngine(
                 discoveryUrl = credentials.discoveryUrl,
                 twoWayStarSyncEnabled = credentials.twoWayStarSyncEnabled,
                 pendingStarOutboxCount = pendingOutboxCount,
+                scrobbleSyncEnabled = credentials.scrobbleSyncEnabled,
+                pendingScrobbleOutboxCount = pendingScrobbleCount,
                 indexedTrackCount = indexedTracks.size,
                 indexedAlbumCount = albumCount,
                 indexedArtistCount = artistCount,
@@ -1050,6 +1060,237 @@ class OpenSubsonicSyncEngine(
         outcome == OpenSubsonicStarSyncOutcome.SYNCED_NOW
     }
 
+    /**
+     * Persists the per-server opt-in Play History Scrobble Sync toggle in [PureBitPreferences]
+     * (never stored in Room SQLite; defaults to `false`).
+     */
+    suspend fun setScrobbleSync(
+        source: MediaSourceEntity,
+        enabled: Boolean
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(source.type == SourceType.OPENSUBSONIC) {
+                "Play History Scrobble Sync is only available for OpenSubsonic servers."
+            }
+            val existing = resolveCredentials(source)
+            val updated = existing.copy(scrobbleSyncEnabled = enabled)
+            repository.preferences.saveOpenSubsonicCredentials(updated)
+            enabled
+        }.recoverCatching { err ->
+            throw sanitizeThrowable(err)
+        }
+    }
+
+    /**
+     * Sends a best-effort `/rest/scrobble?submission=false` Now Playing ping for [track]
+     * ONLY when the track belongs to an OpenSubsonic server with Scrobble Sync enabled.
+     *
+     * Never writes to the offline outbox on failure because stale Now Playing pings have
+     * no meaning once playback has moved on.
+     */
+    suspend fun sendNowPlayingIfEnabled(track: TrackEntity) = withContext(Dispatchers.IO) {
+        val target = resolveTrackScrobbleTarget(track) ?: return@withContext
+        val (credentials, songId) = target
+        runCatching {
+            client.scrobble(
+                credentials = credentials,
+                songId = songId,
+                submission = false,
+                timeMs = null
+            )
+        }.onFailure { err ->
+            Log.w(
+                TAG,
+                "Best-effort OpenSubsonic now-playing ping failed for song $songId: " +
+                    OpenSubsonicAuthSigner.redactUrl(err.message.orEmpty())
+            )
+        }
+    }
+
+    /**
+     * Submits a completed listen (`/rest/scrobble?submission=true&time=<utcMs>`) for [track]
+     * when the track belongs to an OpenSubsonic server with opt-in Scrobble Sync enabled.
+     *
+     * Works identically for both remote streams and offline-cached downloads (`track.sourceId`
+     * + `track.streamUri` retain original server identity).
+     *
+     * - Disabled / non-OpenSubsonic / missing song ID -> [OpenSubsonicScrobbleOutcome.SKIPPED_DISABLED]
+     * - Accepted immediately -> [OpenSubsonicScrobbleOutcome.SUBMITTED_NOW]
+     * - Permanent protocol error (codes `0`, `10`, `50`, `70`) -> [OpenSubsonicScrobbleOutcome.DROPPED_UNSUPPORTED]
+     * - Transient network / 5xx / tunnel error -> queued in DataStore outbox -> [OpenSubsonicScrobbleOutcome.QUEUED_OFFLINE]
+     */
+    suspend fun submitTrackScrobbleWithOutbox(
+        track: TrackEntity,
+        playedAtMs: Long = System.currentTimeMillis()
+    ): Result<OpenSubsonicScrobbleOutcome> = withContext(Dispatchers.IO) {
+        runCatching {
+            val target = resolveTrackScrobbleTarget(track)
+                ?: return@runCatching OpenSubsonicScrobbleOutcome.SKIPPED_DISABLED
+            val (credentials, songId) = target
+
+            val attempt = runCatching {
+                client.scrobble(
+                    credentials = credentials,
+                    songId = songId,
+                    submission = true,
+                    timeMs = playedAtMs
+                )
+            }
+            if (attempt.isSuccess) {
+                OpenSubsonicScrobbleOutcome.SUBMITTED_NOW
+            } else {
+                val err = attempt.exceptionOrNull()
+                val subsonicCode = (err as? OpenSubsonicException)?.subsonicCode
+                if (subsonicCode != null && subsonicCode in PERMANENT_SCROBBLE_ERROR_CODES) {
+                    Log.w(
+                        TAG,
+                        "Dropped OpenSubsonic scrobble for song $songId (code=$subsonicCode): " +
+                            OpenSubsonicAuthSigner.redactUrl(err.message.orEmpty())
+                    )
+                    OpenSubsonicScrobbleOutcome.DROPPED_UNSUPPORTED
+                } else {
+                    repository.preferences.enqueuePendingOpenSubsonicScrobble(
+                        PendingOpenSubsonicScrobble(
+                            sourceId = track.sourceId,
+                            songId = songId,
+                            playedAtMs = playedAtMs
+                        )
+                    )
+                    Log.w(
+                        TAG,
+                        "Queued offline OpenSubsonic scrobble for '${track.title}': " +
+                            OpenSubsonicAuthSigner.redactUrl(err?.message.orEmpty())
+                    )
+                    OpenSubsonicScrobbleOutcome.QUEUED_OFFLINE
+                }
+            }
+        }.recoverCatching { err ->
+            throw sanitizeThrowable(err)
+        }
+    }
+
+    /**
+     * Replays queued offline `/rest/scrobble` submissions chronologically (ascending `playedAtMs`)
+     * for [source] using [credentials]. No-op if Scrobble Sync is OFF or the outbox is empty.
+     *
+     * Succeeded entries and permanent protocol errors (codes `0`, `10`, `50`, `70`) are removed;
+     * transient network/5xx errors remain queued for subsequent replay.
+     */
+    suspend fun replayPendingScrobbles(
+        source: MediaSourceEntity,
+        credentials: OpenSubsonicCredentials,
+        onProgress: (ScanProgress) -> Unit = {}
+    ): OpenSubsonicScrobbleReplayResult = withContext(Dispatchers.IO) {
+        if (!credentials.scrobbleSyncEnabled) {
+            return@withContext OpenSubsonicScrobbleReplayResult()
+        }
+        val pending = repository.preferences.getPendingOpenSubsonicScrobbles(source.id)
+        if (pending.isEmpty()) {
+            return@withContext OpenSubsonicScrobbleReplayResult()
+        }
+
+        onProgress(
+            ScanProgress(
+                isScanning = true,
+                sourceName = source.name,
+                scannedFiles = 0,
+                currentFileName = "Syncing ${pending.size} pending play${if (pending.size == 1) "" else "s"}..."
+            )
+        )
+
+        var replayed = 0
+        var failed = 0
+        var droppedPermanent = 0
+
+        for (entry in pending) {
+            val attempt = runCatching {
+                client.scrobble(
+                    credentials = credentials,
+                    songId = entry.songId,
+                    submission = true,
+                    timeMs = entry.playedAtMs
+                )
+            }
+            if (attempt.isSuccess) {
+                repository.preferences.removePendingOpenSubsonicScrobble(
+                    sourceId = source.id,
+                    songId = entry.songId,
+                    playedAtMs = entry.playedAtMs
+                )
+                replayed++
+            } else {
+                val err = attempt.exceptionOrNull()
+                val subsonicCode = (err as? OpenSubsonicException)?.subsonicCode
+                if (subsonicCode != null && subsonicCode in PERMANENT_SCROBBLE_ERROR_CODES) {
+                    repository.preferences.removePendingOpenSubsonicScrobble(
+                        sourceId = source.id,
+                        songId = entry.songId,
+                        playedAtMs = entry.playedAtMs
+                    )
+                    droppedPermanent++
+                    Log.w(
+                        TAG,
+                        "Dropped queued OpenSubsonic scrobble for song ${entry.songId} (code=$subsonicCode): " +
+                            OpenSubsonicAuthSigner.redactUrl(err.message.orEmpty())
+                    )
+                } else {
+                    failed++
+                    Log.w(
+                        TAG,
+                        "Pending OpenSubsonic scrobble replay failed for song ${entry.songId}: " +
+                            OpenSubsonicAuthSigner.redactUrl(err?.message.orEmpty())
+                    )
+                }
+            }
+        }
+
+        OpenSubsonicScrobbleReplayResult(
+            replayedCount = replayed,
+            failedCount = failed,
+            droppedPermanentCount = droppedPermanent
+        )
+    }
+
+    /**
+     * Replays queued offline star/unstar and scrobble outboxes for [source] using saved
+     * credentials without pulling the full catalog (e.g. immediately after rotating a server URL).
+     */
+    suspend fun flushPendingOutboxes(
+        source: MediaSourceEntity
+    ): Result<Pair<OpenSubsonicOutboxReplayResult, OpenSubsonicScrobbleReplayResult>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val credentials = resolveCredentials(source)
+            val stars = replayPendingStars(source, credentials)
+            val scrobbles = replayPendingScrobbles(source, credentials)
+            stars to scrobbles
+        }.recoverCatching { err ->
+            throw sanitizeThrowable(err)
+        }
+    }
+
+    private suspend fun resolveTrackScrobbleTarget(
+        track: TrackEntity
+    ): Pair<OpenSubsonicCredentials, String>? {
+        if (!OpenSubsonicDownloadResolver.isOpenSubsonicTrack(track)) return null
+        val songId = OpenSubsonicAuthSigner.extractSongIdFromUrl(track.streamUri) ?: return null
+
+        val sourceBaseUrl = repository.getAllSourcesOnce()
+            .firstOrNull { it.id == track.sourceId && it.type == SourceType.OPENSUBSONIC }
+            ?.rootUri
+            ?: runCatching { OpenSubsonicAuthSigner.normalizeBaseUrl(track.streamUri) }.getOrNull()
+            ?: return null
+
+        val credentials = repository.preferences.getCachedOpenSubsonicCredentialsByBaseUrl(sourceBaseUrl)
+            ?: run {
+                repository.preferences.preloadAuthCache()
+                repository.preferences.getCachedOpenSubsonicCredentialsByBaseUrl(sourceBaseUrl)
+            }
+            ?: return null
+
+        if (!credentials.scrobbleSyncEnabled) return null
+        return credentials to songId
+    }
+
     private suspend fun resolveCredentials(
         source: MediaSourceEntity,
         explicitCredentials: OpenSubsonicCredentials? = null
@@ -1117,5 +1358,6 @@ class OpenSubsonicSyncEngine(
 
     companion object {
         private const val TAG = "OpenSubsonicSyncEngine"
+        private val PERMANENT_SCROBBLE_ERROR_CODES = setOf(0, 10, 50, 70)
     }
 }

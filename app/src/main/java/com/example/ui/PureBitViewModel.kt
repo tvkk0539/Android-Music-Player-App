@@ -106,6 +106,7 @@ data class OpenSubsonicInspectorUiState(
     val inspection: OpenSubsonicServerInspection? = null,
     val errorMessage: String? = null,
     val isUpdatingStarSync: Boolean = false,
+    val isUpdatingScrobbleSync: Boolean = false,
     val importingPlaylistIds: Set<String> = emptySet(),
     val importedPlaylistIds: Set<String> = emptySet()
 )
@@ -812,6 +813,35 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
                     " · offline downloads & playlists preserved"
                 }
                 _snackbarEvents.tryEmit("Updated '${updateResult.updatedSource.name}' URL$trackNote")
+
+                // Non-blocking flush of any offline stars & scrobbles queued under the immutable sourceId
+                viewModelScope.launch {
+                    openSubsonicSyncEngine.flushPendingOutboxes(updateResult.updatedSource)
+                        .onSuccess { (stars, scrobbles) ->
+                            val flushedStars = stars.replayedCount
+                            val flushedScrobbles = scrobbles.replayedCount
+                            if (flushedStars > 0 || flushedScrobbles > 0) {
+                                val parts = buildList {
+                                    if (flushedStars > 0) {
+                                        add("$flushedStars favorite${if (flushedStars == 1) "" else "s"}")
+                                    }
+                                    if (flushedScrobbles > 0) {
+                                        add("$flushedScrobbles play${if (flushedScrobbles == 1) "" else "s"}")
+                                    }
+                                }
+                                _snackbarEvents.tryEmit(
+                                    "Synced queued ${parts.joinToString(" & ")} to '${updateResult.updatedSource.name}'"
+                                )
+                            }
+                            val refreshedInspector = _openSubsonicInspector.value
+                            if (refreshedInspector.isOpen && refreshedInspector.source?.id == source.id &&
+                                (flushedStars > 0 || flushedScrobbles > 0 ||
+                                    stars.droppedDeadCount > 0 || scrobbles.droppedPermanentCount > 0)
+                            ) {
+                                loadOpenSubsonicInspection(updateResult.updatedSource)
+                            }
+                        }
+                }
             }
             onResult(res)
         }
@@ -928,6 +958,36 @@ class PureBitViewModel(application: Application) : AndroidViewModel(application)
                 _openSubsonicInspector.update { it.copy(isUpdatingStarSync = false) }
                 val safeMsg = OpenSubsonicAuthSigner.redactUrl(
                     err.localizedMessage ?: "Unable to update Star Sync preference."
+                )
+                _snackbarEvents.tryEmit(safeMsg)
+            }
+        }
+    }
+
+    fun setOpenSubsonicScrobbleSync(enabled: Boolean) {
+        val source = _openSubsonicInspector.value.source ?: return
+        if (_openSubsonicInspector.value.isUpdatingScrobbleSync) return
+        viewModelScope.launch {
+            _openSubsonicInspector.update { it.copy(isUpdatingScrobbleSync = true) }
+            val result = openSubsonicSyncEngine.setScrobbleSync(source, enabled)
+            result.onSuccess { saved ->
+                _openSubsonicInspector.update { state ->
+                    if (!state.isOpen || state.source?.id != source.id) return@update state
+                    state.copy(
+                        isUpdatingScrobbleSync = false,
+                        inspection = state.inspection?.copy(scrobbleSyncEnabled = saved)
+                    )
+                }
+                val msg = if (saved) {
+                    "Play History Scrobble Sync enabled for '${source.name}'"
+                } else {
+                    "Play History Scrobble Sync disabled for '${source.name}' (local history stays separate)"
+                }
+                _snackbarEvents.tryEmit(msg)
+            }.onFailure { err ->
+                _openSubsonicInspector.update { it.copy(isUpdatingScrobbleSync = false) }
+                val safeMsg = OpenSubsonicAuthSigner.redactUrl(
+                    err.localizedMessage ?: "Unable to update Scrobble Sync preference."
                 )
                 _snackbarEvents.tryEmit(safeMsg)
             }

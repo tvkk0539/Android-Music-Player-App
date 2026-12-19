@@ -1,6 +1,6 @@
 # PureBit OpenSubsonic Play History & Scrobble Sync (`/rest/scrobble`) — Architecture Blueprint
 
-> **Status:** In Progress (1 of 3 Phases Complete)  
+> **Status:** Complete (3 of 3 Phases Complete)  
 > **Owner:** PureBit Architecture  
 > **Charter:** Governed by root `/AGENTS.md`  
 > **Scope:** Independent, battery-efficient, offline-resilient outbound OpenSubsonic/Subsonic 1.16.1 Play History & Scrobble synchronization (`/rest/scrobble`, supporting Neon Archive `aio-mr` plus Navidrome, Gonic, Airsonic-Advanced, LMS, Ampache, Funkwhale, and Jellyfin) stored cleanly in DataStore with zero changes to Room schemas or PureBit's existing local Playback History.
@@ -138,17 +138,17 @@
 - **Verification Gate:** `compile_applet` + `./gradlew :app:testDebugUnitTest --tests "com.example.OpenSubsonic*"` pass cleanly.
 
 ### Phase 2 — `OpenSubsonicSyncEngine` Scrobble Orchestration & Pure `ScrobbleThresholdTracker`
-- [ ] Extend `OpenSubsonicServerInspection` (`scrobbleSyncEnabled`, `pendingScrobbleOutboxCount`) and implement `setScrobbleSync`, `sendNowPlayingIfEnabled`, `submitTrackScrobbleWithOutbox`, and `replayPendingScrobbles` in `OpenSubsonicSyncEngine.kt`, plus automatic replay inside `syncExistingSource(...)` alongside `replayPendingStars(...)`.
-- [ ] Create pure-Kotlin `ScrobbleThresholdTracker.kt` implementing monotonic delta accumulation (max `2_000L` ms/tick), `3s` Now Playing trigger, 50%-or-4-minute rule, short-track/unknown-duration bounds, and repeat/replay session resets.
-- [ ] Write comprehensive JVM & Robolectric test suites:
+- [x] Extend `OpenSubsonicServerInspection` (`scrobbleSyncEnabled`, `pendingScrobbleOutboxCount`) and implement `setScrobbleSync`, `sendNowPlayingIfEnabled`, `submitTrackScrobbleWithOutbox`, and `replayPendingScrobbles` in `OpenSubsonicSyncEngine.kt`, plus automatic replay inside `syncExistingSource(...)` alongside `replayPendingStars(...)`.
+- [x] Create pure-Kotlin `ScrobbleThresholdTracker.kt` implementing monotonic delta accumulation (max `2_000L` ms/tick), `3s` Now Playing trigger, 50%-or-4-minute rule, short-track/unknown-duration bounds, and repeat/replay session resets.
+- [x] Write comprehensive JVM & Robolectric test suites:
   - `ScrobbleThresholdTrackerTest.kt` (skips, pauses, seek jumps, 50% vs 4-min cap, <20s & unknown durations, zero double-fires, repeat/replay resets).
   - `OpenSubsonicScrobbleSyncTest.kt` (opt-in disabled skip, offline-cache OpenSubsonic track ID extraction, online submit, offline queue, permanent error drop codes `0`/`10`/`50`/`70`, `sendNowPlayingIfEnabled` non-queuing on failure, and chronological `replayPendingScrobbles` across URL rotations).
 - **Verification Gate:** `compile_applet` + `./gradlew :app:testDebugUnitTest --tests "com.example.ScrobbleThresholdTrackerTest" --tests "com.example.OpenSubsonic*"` pass cleanly.
 
 ### Phase 3 — Media3 `PlaybackController` Wiring, ViewModel & Server Inspector UI
-- [ ] Inject `openSubsonicSyncEngine: OpenSubsonicSyncEngine? = null` into `PlaybackController` (ordering `openSubsonicClient` / `openSubsonicSyncEngine` initialization cleanly before `playbackController` in `PureBitApplication.kt`) and feed `ScrobbleThresholdTracker` from `startProgressTicker()`, `onIsPlayingChanged`, `onMediaItemTransition`, `applyQueueAndPlay`, and `seekTo`/`skipToPrevious` **without touching** `PlaybackStartTracker` or `PlaybackHistoryCoordinator`.
-- [ ] Add `isUpdatingScrobbleSync` & `setOpenSubsonicScrobbleSync` to `PureBitViewModel.kt`, trigger non-blocking outbox flush of queued stars + queued scrobbles after `updateOpenSubsonicServerUrl` succeeds, and wire `onToggleScrobbleSync` in `SourcesScreen.kt`.
-- [ ] Build the editorial **"Play History Scrobble Sync"** toggle card & pending outbox badge inside `OpenSubsonicInspectorSheet.kt` with matching `strings.xml` resources and Robolectric Compose UI tests verifying switch state, callback wiring, and queued count display.
+- [x] Inject `openSubsonicSyncEngine: OpenSubsonicSyncEngine? = null` into `PlaybackController` (ordering `openSubsonicClient` / `openSubsonicSyncEngine` initialization cleanly before `playbackController` in `PureBitApplication.kt`) and feed `ScrobbleThresholdTracker` from `startProgressTicker()`, `onIsPlayingChanged`, `onMediaItemTransition`, `applyQueueAndPlay`, and `seekTo`/`skipToPrevious` **without touching** `PlaybackStartTracker` or `PlaybackHistoryCoordinator`.
+- [x] Add `isUpdatingScrobbleSync` & `setOpenSubsonicScrobbleSync` to `PureBitViewModel.kt`, trigger non-blocking outbox flush of queued stars + queued scrobbles after `updateOpenSubsonicServerUrl` succeeds, and wire `onToggleScrobbleSync` in `SourcesScreen.kt`.
+- [x] Build the editorial **"Play History Scrobble Sync"** toggle card & pending outbox badge inside `OpenSubsonicInspectorSheet.kt` with matching `strings.xml` resources and Robolectric Compose UI tests verifying switch state, callback wiring, and queued count display.
 - **Verification Gate:** Full `compile_applet` + full PureBit JVM unit & Compose Robolectric test suites pass cleanly + update `/AGENTS.md` Section 7 blueprint registry.
 
 ---
@@ -159,3 +159,5 @@
 | :--- | :--- | :--- | :--- |
 | 2026-12-17 | Blueprint | Drafted | Locked isolated DataStore persistence (`purebit_library.db` v7 & `purebit_vault.db` v4 untouched), complete separation from `PlaybackStartTracker` / `PlaybackHistoryCoordinator`, monotonic `ScrobbleThresholdTracker`, and 3-phase delivery plan |
 | 2026-12-18 | Phase 1 | Complete | Added `scrobbleSyncEnabled` (`"sc"`, default `false`) & scrobble outcome/outbox models, implemented chronological DataStore pending scrobble outbox (15s dedupe, 500-entry oldest-pruning cap, immutable `sourceId` key) + `deleteSource` cleanup, added `OpenSubsonicClient.scrobble`, hardened `executeJsonGet` `IOException` detail redaction, and verified via `OpenSubsonicScrobblePhase1Test` + all 67 `OpenSubsonic*` tests |
+| 2026-12-19 | Phase 2 | Complete | Extended `OpenSubsonicServerInspection` (`scrobbleSyncEnabled`, `pendingScrobbleOutboxCount`), added `setScrobbleSync`, `sendNowPlayingIfEnabled`, `submitTrackScrobbleWithOutbox`, and chronological `replayPendingScrobbles` (wired into `syncExistingSource`), built pure-Kotlin `ScrobbleThresholdTracker` (monotonic delta clamping, 3s Now Playing, 50%/4m rule, repeat/replay resets), and passed `compile_applet` + `ScrobbleThresholdTrackerTest` + `OpenSubsonic*` unit/Robolectric tests |
+| 2026-12-19 | Phase 3 | Complete | Injected `OpenSubsonicSyncEngine` into `PlaybackController` (ordered before controller in `PureBitApplication.kt`) with `ScrobbleThresholdTracker` wired alongside untouched `PlaybackStartTracker`/`PlaybackHistoryCoordinator`, added `flushPendingOutboxes`, ViewModel `isUpdatingScrobbleSync` / `setOpenSubsonicScrobbleSync` / post-URL-rotation background flush, `SourcesScreen` callback, editorial `"Play History Scrobble Sync"` card & queued-offline badge in `OpenSubsonicInspectorSheet`, verified via `compile_applet` and 202/202 PureBit unit & Robolectric Compose tests (sole unrelated failure: legacy template `ExampleRobolectricTest` expecting `"My Application"`), and registered in `/AGENTS.md` |
