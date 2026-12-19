@@ -12,11 +12,13 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.source.opensubsonic.OpenSubsonicAuthMode
 import com.example.source.opensubsonic.OpenSubsonicAuthSigner
 import com.example.source.opensubsonic.OpenSubsonicCredentials
+import com.example.source.opensubsonic.PendingOpenSubsonicScrobble
 import com.example.source.opensubsonic.PendingOpenSubsonicStar
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import okhttp3.HttpUrl
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
@@ -354,6 +356,144 @@ class PureBitPreferences(private val context: Context) {
         return result
     }
 
+    /**
+     * Enqueues a completed OpenSubsonic scrobble submission (`submission = true`) into the
+     * chronological offline outbox keyed by immutable `sourceId` so rotating tunnel URLs
+     * never orphan queued listening history.
+     *
+     * Deduplicates exact `(sourceId, songId, playedAtMs)` duplicates and tight 15-second
+     * double-trigger noise on the same track while preserving legitimate repeat listens.
+     * Caps total queued entries at [MAX_PENDING_SCROBBLES] by pruning oldest `playedAtMs` rows.
+     */
+    suspend fun enqueuePendingOpenSubsonicScrobble(entry: PendingOpenSubsonicScrobble) {
+        val cleanSourceId = entry.sourceId.trim()
+        val cleanSongId = entry.songId.trim()
+        if (cleanSourceId.isEmpty() || cleanSongId.isEmpty()) return
+
+        context.pureBitDataStore.edit { prefs ->
+            val currentList = decodePendingScrobblesList(prefs[KEY_OPENSUBSONIC_PENDING_SCROBBLES])
+            val isDuplicate = currentList.any { existing ->
+                existing.sourceId == cleanSourceId &&
+                    existing.songId == cleanSongId &&
+                    isWithinMsWindow(existing.playedAtMs, entry.playedAtMs, SCROBBLE_DEDUPE_WINDOW_MS)
+            }
+            if (isDuplicate) return@edit
+
+            currentList.add(
+                PendingOpenSubsonicScrobble(
+                    sourceId = cleanSourceId,
+                    songId = cleanSongId,
+                    playedAtMs = entry.playedAtMs
+                )
+            )
+            val sorted = currentList.sortedWith(
+                compareBy<PendingOpenSubsonicScrobble>({ it.playedAtMs }, { it.songId }, { it.sourceId })
+            )
+            val capped = if (sorted.size > MAX_PENDING_SCROBBLES) {
+                sorted.takeLast(MAX_PENDING_SCROBBLES)
+            } else {
+                sorted
+            }
+            prefs[KEY_OPENSUBSONIC_PENDING_SCROBBLES] = encodePendingScrobblesList(capped)
+        }
+    }
+
+    suspend fun removePendingOpenSubsonicScrobble(
+        sourceId: String,
+        songId: String,
+        playedAtMs: Long
+    ) {
+        val cleanSourceId = sourceId.trim()
+        val cleanSongId = songId.trim()
+        if (cleanSourceId.isEmpty() || cleanSongId.isEmpty()) return
+
+        context.pureBitDataStore.edit { prefs ->
+            val currentList = decodePendingScrobblesList(prefs[KEY_OPENSUBSONIC_PENDING_SCROBBLES])
+            val removed = currentList.removeAll { existing ->
+                existing.sourceId == cleanSourceId &&
+                    existing.songId == cleanSongId &&
+                    existing.playedAtMs == playedAtMs
+            }
+            if (removed) {
+                if (currentList.isEmpty()) {
+                    prefs.remove(KEY_OPENSUBSONIC_PENDING_SCROBBLES)
+                } else {
+                    prefs[KEY_OPENSUBSONIC_PENDING_SCROBBLES] = encodePendingScrobblesList(currentList)
+                }
+            }
+        }
+    }
+
+    suspend fun getPendingOpenSubsonicScrobbles(sourceId: String): List<PendingOpenSubsonicScrobble> {
+        val cleanSourceId = sourceId.trim()
+        if (cleanSourceId.isEmpty()) return emptyList()
+        val prefs = context.pureBitDataStore.data.first()
+        return decodePendingScrobblesList(prefs[KEY_OPENSUBSONIC_PENDING_SCROBBLES])
+            .filter { it.sourceId == cleanSourceId }
+            .sortedWith(compareBy<PendingOpenSubsonicScrobble>({ it.playedAtMs }, { it.songId }))
+    }
+
+    suspend fun getPendingOpenSubsonicScrobbleCount(sourceId: String): Int =
+        getPendingOpenSubsonicScrobbles(sourceId).size
+
+    suspend fun clearPendingOpenSubsonicScrobblesForSource(sourceId: String) {
+        val cleanSourceId = sourceId.trim()
+        if (cleanSourceId.isEmpty()) return
+
+        context.pureBitDataStore.edit { prefs ->
+            val currentList = decodePendingScrobblesList(prefs[KEY_OPENSUBSONIC_PENDING_SCROBBLES])
+            val removed = currentList.removeAll { it.sourceId == cleanSourceId }
+            if (removed) {
+                if (currentList.isEmpty()) {
+                    prefs.remove(KEY_OPENSUBSONIC_PENDING_SCROBBLES)
+                } else {
+                    prefs[KEY_OPENSUBSONIC_PENDING_SCROBBLES] = encodePendingScrobblesList(currentList)
+                }
+            }
+        }
+    }
+
+    private fun isWithinMsWindow(a: Long, b: Long, windowMs: Long): Boolean {
+        val delta = if (a >= b) a - b else b - a
+        return delta in 0L..windowMs
+    }
+
+    private fun encodePendingScrobblesList(list: List<PendingOpenSubsonicScrobble>): String {
+        val array = JSONArray()
+        list.forEach { item ->
+            array.put(
+                JSONObject().apply {
+                    put("src", item.sourceId)
+                    put("id", item.songId)
+                    put("ts", item.playedAtMs)
+                }
+            )
+        }
+        return array.toString()
+    }
+
+    private fun decodePendingScrobblesList(raw: String?): MutableList<PendingOpenSubsonicScrobble> {
+        val result = ArrayList<PendingOpenSubsonicScrobble>()
+        if (raw.isNullOrBlank()) return result
+        runCatching {
+            val array = JSONArray(raw)
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val src = obj.optString("src", "").trim()
+                val id = obj.optString("id", "").trim()
+                if (src.isEmpty() || id.isEmpty()) continue
+                result.add(
+                    PendingOpenSubsonicScrobble(
+                        sourceId = src,
+                        songId = id,
+                        playedAtMs = obj.optLong("ts", 0L)
+                    )
+                )
+            }
+        }
+        return result
+    }
+
     private fun encodeOpenSubsonicCredentials(credentials: OpenSubsonicCredentials): String {
         return JSONObject().apply {
             put("u", credentials.username)
@@ -364,6 +504,9 @@ class PureBitPreferences(private val context: Context) {
             }
             if (credentials.twoWayStarSyncEnabled) {
                 put("tw", true)
+            }
+            if (credentials.scrobbleSyncEnabled) {
+                put("sc", true)
             }
         }.toString()
     }
@@ -378,7 +521,8 @@ class PureBitPreferences(private val context: Context) {
                 secret = obj.optString("s", ""),
                 authMode = OpenSubsonicAuthMode.fromName(obj.optString("m", null)),
                 discoveryUrl = obj.optString("d", "").trim(),
-                twoWayStarSyncEnabled = obj.optBoolean("tw", false)
+                twoWayStarSyncEnabled = obj.optBoolean("tw", false),
+                scrobbleSyncEnabled = obj.optBoolean("sc", false)
             )
         }.getOrNull()
     }
@@ -484,8 +628,11 @@ class PureBitPreferences(private val context: Context) {
         private val KEY_GDRIVE_EMAIL = stringPreferencesKey("gdrive_account_email")
         private val KEY_GDRIVE_NAME = stringPreferencesKey("gdrive_account_name")
         private const val MAX_PENDING_STAR_ENTRIES = 2_000
+        private const val MAX_PENDING_SCROBBLES = 500
+        private const val SCROBBLE_DEDUPE_WINDOW_MS = 15_000L
         private val KEY_OPENSUBSONIC_LYRICS_FALLBACK = booleanPreferencesKey("opensubsonic_server_lyrics_fallback")
         private val KEY_OPENSUBSONIC_PENDING_STARS = stringPreferencesKey("opensubsonic_pending_stars_json")
+        private val KEY_OPENSUBSONIC_PENDING_SCROBBLES = stringPreferencesKey("opensubsonic_pending_scrobbles_json")
         private val KEY_REPLAYGAIN_MODE = stringPreferencesKey("replaygain_mode")
         private val KEY_REPLAYGAIN_PREAMP_DB = floatPreferencesKey("replaygain_preamp_db")
         private val KEY_REPLAYGAIN_PREVENT_CLIPPING = booleanPreferencesKey("replaygain_prevent_clipping")

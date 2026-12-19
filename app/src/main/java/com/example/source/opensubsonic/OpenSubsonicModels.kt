@@ -26,7 +26,8 @@ data class OpenSubsonicCredentials(
     val secret: String,
     val authMode: OpenSubsonicAuthMode = OpenSubsonicAuthMode.SALTED_TOKEN,
     val discoveryUrl: String = "",
-    val twoWayStarSyncEnabled: Boolean = false
+    val twoWayStarSyncEnabled: Boolean = false,
+    val scrobbleSyncEnabled: Boolean = false
 )
 
 /**
@@ -226,6 +227,40 @@ data class OpenSubsonicOutboxReplayResult(
     val failedCount: Int = 0,
     val droppedDeadCount: Int = 0,
     val failedUnstarSongIds: Set<String> = emptySet()
+)
+
+/**
+ * Queued outbound `/rest/scrobble` submission for an OpenSubsonic server whose opt-in Play History
+ * Scrobble Sync is enabled, captured when the server is unreachable or its tunnel URL rotated.
+ * Keyed by immutable `sourceId` so queued listening history survives in-place URL rotations.
+ */
+data class PendingOpenSubsonicScrobble(
+    val sourceId: String,
+    val songId: String,
+    val playedAtMs: Long
+)
+
+/**
+ * Outcome of attempting an outbound OpenSubsonic `/rest/scrobble` submission for a single listen.
+ */
+enum class OpenSubsonicScrobbleOutcome {
+    /** Track is not OpenSubsonic, song ID is missing, or server has Scrobble Sync disabled (default OFF). */
+    SKIPPED_DISABLED,
+    /** Server accepted `/rest/scrobble?submission=true` immediately. */
+    SUBMITTED_NOW,
+    /** Server was transiently unreachable; entry was queued in the offline DataStore outbox. */
+    QUEUED_OFFLINE,
+    /** Server returned a permanent unsupported/deleted/forbidden code; entry was dropped safely. */
+    DROPPED_UNSUPPORTED
+}
+
+/**
+ * Summary returned after replaying queued offline `/rest/scrobble` entries chronologically.
+ */
+data class OpenSubsonicScrobbleReplayResult(
+    val replayedCount: Int = 0,
+    val failedCount: Int = 0,
+    val droppedPermanentCount: Int = 0
 )
 
 /**

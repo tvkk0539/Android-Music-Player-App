@@ -227,6 +227,39 @@ class OpenSubsonicClient(
         unstarSong(credentials, songId)
 
     /**
+     * Submits a Now Playing ping (`submission = false`) or completed play scrobble (`submission = true`)
+     * to `/rest/scrobble` per the OpenSubsonic / Subsonic 1.16.1 specification.
+     *
+     * When [timeMs] is positive, passes standard UTC epoch milliseconds via the `time` query param.
+     * Validates the `subsonic-response` envelope so protocol errors fail cleanly with `subsonicCode`.
+     */
+    suspend fun scrobble(
+        credentials: OpenSubsonicCredentials,
+        songId: String,
+        submission: Boolean = true,
+        timeMs: Long? = null
+    ): Unit = withContext(Dispatchers.IO) {
+        val cleanId = songId.trim()
+        require(cleanId.isNotEmpty()) { "Song ID cannot be blank." }
+        val normalizedCreds = credentials.copy(
+            baseUrl = OpenSubsonicAuthSigner.normalizeBaseUrl(credentials.baseUrl)
+        )
+        val params = buildMap {
+            put("id", cleanId)
+            put("submission", submission.toString())
+            if (timeMs != null && timeMs > 0L) {
+                put("time", timeMs.toString())
+            }
+        }
+        val body = executeJsonGet(
+            credentials = normalizedCreds,
+            endpoint = "scrobble",
+            params = params
+        )
+        OpenSubsonicJsonParser.parseEnvelope(body)
+    }
+
+    /**
      * Strictly on-demand server lyrics fetch (called only when user manually requests it
      * or explicitly opts in; never invoked automatically during sync or playback by default).
      *
@@ -459,8 +492,9 @@ class OpenSubsonicClient(
             throw e
         } catch (e: IOException) {
             val safeUrl = OpenSubsonicAuthSigner.redactUrl(unsignedUrl.toString())
+            val safeDetail = OpenSubsonicAuthSigner.redactUrl(e.localizedMessage ?: "Network error")
             throw OpenSubsonicException(
-                message = "Could not reach server ($safeUrl): ${e.localizedMessage ?: "Network error"}",
+                message = "Could not reach server ($safeUrl): $safeDetail",
                 cause = e
             )
         }
